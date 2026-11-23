@@ -44,6 +44,10 @@ final class Config {
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
     static final String CLOCK_FORMAT_KEY = "clock_format";
+    /** Minutes before the clock screensaver, as chosen in Settings > Screen saver (0 is never). */
+    static final String IDLE_CLOCK_KEY = "home_idle_clock_minutes";
+    /** Settings > Screen saver's kind: Aerials.AERIAL (the default) or Aerials.CLOCK. */
+    static final String SCREENSAVER_KEY = "screensaver_kind";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -142,6 +146,12 @@ final class Config {
     final boolean settingsKeyClearTask;
     /** App library as a round button in the top bar (config.xml library_button); needs app_library. */
     final boolean libraryButton;
+    /** The round Appearance button in the top bar that opens SettingsCenterActivity on its Appearance page (appearance_button). Set after
+     *  construction so the long constructor stays as it was. */
+    boolean appearanceButton;
+    /** The header's Settings button opens SettingsCenterActivity instead of TV Settings (settings_center). Set after
+     *  construction, like appearanceButton. */
+    boolean settingsCenter;
     /** The App library pill after the last Home row; false hides it while libraryButton is on (show_library_pill). */
     final boolean showLibraryPill;
     /** With icon_only_buttons, the Wi-Fi pill keeps the network name up to this width in dp (0: icon only). */
@@ -682,6 +692,8 @@ final class Config {
         if (chosenRows >= 0 && chosenRows <= 3) rowsBelow = chosenRows;
         animations = choices.getBoolean("animations", animations);
         advancedEffects = choices.getBoolean("advanced_effects", advancedEffects);
+        int chosenIdle = choices.getInt(IDLE_CLOCK_KEY, -1);
+        if (chosenIdle >= 0 && chosenIdle <= 1440) idleClockMinutes = chosenIdle;
         File wallpaper = dir != null ? new File(dir, WALLPAPER_NAME) : null;
         if (wallpaper != null && !(wallpaper.isFile() && wallpaper.length() > 0)) wallpaper = null;
         // A theme can also switch the wallpaper off while the file is still there.
@@ -717,7 +729,11 @@ final class Config {
         Festival festival = json == null ? Festival.NONE : Festival.parse(festivalName(json),
                 string(json, "festival_until", ""), string(json, "greeting", ""), string(json, "accent_color", ""));
 
-        return new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
+        boolean appearanceButton = res.getBoolean(R.bool.appearance_button);
+        if (json != null) appearanceButton = bool(json, "appearance_button", appearanceButton);
+        boolean settingsCenter = res.getBoolean(R.bool.settings_center);
+        if (json != null) settingsCenter = bool(json, "settings_center", settingsCenter);
+        Config config = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,
                 openOnStartChoice, dockTitle, dockRow, topMenu, launcherSettingsButton, reorderButton, showNetworkPill, showInputsPill,
@@ -733,6 +749,9 @@ final class Config {
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
                 settingsKeyClearTask);
+        config.appearanceButton = appearanceButton;
+        config.settingsCenter = settingsCenter;
+        return config;
     }
 
     /**
@@ -776,12 +795,13 @@ final class Config {
             SharedPreferences.Editor editor = choices.edit();
             if (!"absent".equals(token)) editor.remove("columns").remove("animations")
                     .remove("advanced_effects").remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY)
-                    .remove(DOCK_OPACITY_KEY).remove(CLOCK_FORMAT_KEY);
+                    .remove(DOCK_OPACITY_KEY).remove(CLOCK_FORMAT_KEY).remove(IDLE_CLOCK_KEY).remove(SCREENSAVER_KEY);
             editor.putString(THEME_SIGNATURE_KEY, signature).commit();
         } else if (!seen.equals(signature)) {
             choices.edit().remove("columns").remove("animations").remove("advanced_effects")
                     .remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY).remove(DOCK_OPACITY_KEY)
-                    .remove(CLOCK_FORMAT_KEY).putString(THEME_SIGNATURE_KEY, signature).commit();
+                    .remove(CLOCK_FORMAT_KEY).remove(IDLE_CLOCK_KEY).remove(SCREENSAVER_KEY)
+                    .putString(THEME_SIGNATURE_KEY, signature).commit();
         }
     }
 

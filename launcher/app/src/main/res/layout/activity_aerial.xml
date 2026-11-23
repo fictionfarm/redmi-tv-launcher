@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The aerial screensaver (AerialActivity): two video layers that dissolve from one clip to the next (the
+     upper one's surface is faded in code, never through the view's alpha; the view is shown only while it
+     holds a clip, since destroying its surface is what frees the decoder's memory), a black shade that
+     lifts once when the screensaver opens, and the place's name in the lower left for the first seconds of
+     each clip. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000">
+
+    <SurfaceView
+        android:id="@+id/aerialVideo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
+
+    <SurfaceView
+        android:id="@+id/aerialVideoTop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="invisible"
+        android:importantForAccessibility="no" />
+
+    <View
+        android:id="@+id/aerialShade"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF000000" />
+
+    <LinearLayout
+        android:id="@+id/aerialCaption"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="72dp"
+        android:layout_marginBottom="56dp"
+        android:orientation="vertical"
+        android:alpha="0">
+
+        <TextView
+            android:id="@+id/aerialPlace"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@string/font_medium"
+            android:textColor="#F2FFFFFF"
+            android:textSize="28sp"
+            android:shadowColor="#73000000"
+            android:shadowDy="2"
+            android:shadowRadius="14"
+            android:singleLine="true" />
+
+        <TextView
+            android:id="@+id/aerialDetail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="@string/font_regular"
+            android:textColor="#B3FFFFFF"
+            android:textSize="18sp"
+            android:shadowColor="#73000000"
+            android:shadowDy="2"
+            android:shadowRadius="12"
+            android:singleLine="true"
+            android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>
