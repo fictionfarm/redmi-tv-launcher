@@ -55,10 +55,24 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         this.lightGlass = lightGlass;
         this.evenPadding = evenPadding;
         this.bandVisible = bandVisible;
-        band.setColor(translucent ? 0x8C121014 : (Math.round(opacity * 2.55f) << 24) | 0x141416);
+        // The cinematic band is 55% dark glass; a theme's dock_opacity below that thins it (and its edge with it), as
+        // the tvOS 26 shelf is a faint dark glass with a barely lit rim.
+        band.setColor(translucent ? glassFill(opacity) : (Math.round(opacity * 2.55f) << 24) | 0x141416);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(density);
-        edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
+        edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? glassRim(opacity) : 0x1FFFFFFF);
+    }
+
+    /** The cinematic band's dark glass at this dock_opacity; StatusPill wears the same. */
+    static int glassFill(int opacity) {
+        float glass = Math.min(opacity, 55) / 55f;
+        return (Math.round(0x8C * glass) << 24) | 0x121014;
+    }
+
+    /** The cinematic band's rim at this dock_opacity. */
+    static int glassRim(int opacity) {
+        float glass = Math.min(opacity, 55) / 55f;
+        return (Math.max(0x1A, Math.round(0x26 * glass)) << 24) | 0xFFFFFF;
     }
 
     /** Concentric corners: the band's radius is the tiles' radius plus the band's padding around them. */

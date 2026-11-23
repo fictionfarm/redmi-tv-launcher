@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Control Center > Sleep Timer: a dial with one hand and the crown on top. Tinted in code. -->
+<!-- Control Center line icon (one set: 24 grid, 2-unit round strokes, fills only for dots). Tinted in code. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
-        android:pathData="M4.6,13.6a7.4,7.4 0,1 0,14.8 0a7.4,7.4 0,1 0,-14.8 0" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round"
-        android:pathData="M12,13.6L12,9.4" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round"
-        android:pathData="M9.6,2.9L14.4,2.9" />
     <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
-        android:pathData="M18.2,6.4L19.4,5.2" />
+        android:strokeLineJoin="round" android:pathData="M4.6,13.4 a7.4,7.4 0 1 0 14.8,0 a7.4,7.4 0 1 0 -14.8,0 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M12,13.4 V9.6" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M9.6,2.9 H14.4" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M18.3,6.3 L19.5,5.1" />
 </vector>

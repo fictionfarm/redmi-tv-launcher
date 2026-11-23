@@ -4,6 +4,11 @@
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:colorBackground">@android:color/black</item>
         <item name="android:windowAnimationStyle">@null</item>
+        <!-- Shadow strength for everything raised in Home's windows (Material's defaults are 0.039 and 0.19). A lifted
+             tile (focus_style lift) is meant to cast the soft shadow a tvOS icon does; the stock values left it
+             barely visible over a dark wallpaper. Pop-ups, already 12dp up, get a slightly deeper shadow too. -->
+        <item name="android:ambientShadowAlpha">0.12</item>
+        <item name="android:spotShadowAlpha">0.42</item>
     </style>
 
     <!-- Frosted pill, tvOS style. -->

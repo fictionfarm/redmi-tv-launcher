@@ -46,6 +46,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.provider.Settings;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -60,6 +61,7 @@ import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.animation.AnimationUtils;
 import android.view.animation.LayoutAnimationController;
 import android.widget.FrameLayout;
@@ -177,8 +179,37 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final Map<String, Bitmap> heroArtCache = new HashMap<>();
     /** The app whose artwork heroArt shows, so focusing it again only fades it back in. */
     private String heroArtKey;
+    /** The theme's own shelf pictures (shelf/<package>.jpg), shown sharp and opaque in place of the softened art. */
+    private ShelfArt shelfArt;
+    /** The opacity heroArt fades to: heroArtAlpha for the softened art, 1 for a theme's picture. */
+    private float heroArtTarget = 0.5f;
+    /**
+     * focus_style lift with cinematic_art 100: the shelf is opaque, as on tvOS. A new app's picture fades in on a
+     * second layer straight over the last one (no dip to the wallpaper between them), and once a picture is fully
+     * shown the wallpaper and sky under it stop drawing, so the dock costs one full-screen layer, not four.
+     */
+    private boolean coverShelf;
+    private ImageView heroArtTop;
+    /** coverShelf: the layer (heroArt or heroArtTop) that holds heroArtKey's picture. */
+    private ImageView shelfFront;
+    /** coverShelf: the wallpaper and sky are hidden under the shelf now. */
+    private boolean backdropCovered;
+    /** The sky draws over the wallpaper (sky_intensity above 0), so it comes back when the shelf uncovers it. */
+    private boolean skyVisible;
     /** The focus glow's colour while the cinematic shelf tints it, 0 for plain white glass. */
     private int glassAccent;
+    /** peek_rows false: the rows below the dock hide while focus is on it, as nothing peeks under the tvOS top row. */
+    private boolean hideRowsOnDock;
+    /** The rows below the dock are hidden now (hideRowsOnDock, focus on the dock). */
+    private boolean rowsHidden;
+    /** The Home that is resumed now, for HomeKeyService's check that keys can reach it (main thread only). */
+    private static MainActivity resumedHome;
+    /** Last time a Home was rebuilt because its window never got focus, so a stuck state cannot loop. */
+    private static long focusRecreatedAt;
+    /** The window has had focus at some point since onResume. */
+    private boolean hadFocusSinceResume;
+    private long resumedAt;
+    private long focusNudgedAt;
     private int ambientColor = -1;
     private ValueAnimator ambientAnimator;
     /** config.xml glow_snap: the glow takes a new colour in one frame instead of the dip-and-fade. */
@@ -188,6 +219,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean advancedEffects;
     private TextView greeting;
     private View clockBlock;
+    /** status_pill: the date and time in the band's glass at the top right, or null. */
+    private View statusPill;
+    /** Where the shelf's bottom edge goes, just above the dock's band; -1 before the dock was first focused. */
+    private float heroBottom = -1f;
+    /** Another window (Control Center, a dialog) has the remote: the status pill steps aside (updateStatusPill). */
+    private boolean pillCovered;
     private View btnInputs;
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
@@ -463,10 +500,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiFont.install(this);
         setContentView(R.layout.activity_main);
         density = getResources().getDisplayMetrics().density;
         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
         Config cfg = Config.load(this);
+        UiSounds.init(this, cfg.uiSounds);
         homeAppKeys = RemoteKeys.parseAppKeys(cfg.appKeys);
         clockFormat = cfg.clockFormat;
         ClockFormat.apply(getWindow().getDecorView(), clockFormat);
@@ -522,6 +561,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
         glass.setStyle(cfg.glassStyle);
+        // focus_style lift: the focused tile rises by itself (AppAdapter.Holder), so the glass is never drawn. It keeps
+        // following focus unseen, which leaves every path that places or hides it as it was.
+        if (cfg.liftFocus && cfg.animations) glass.setVisibility(View.GONE);
+        // show_header false: the whole header row goes (greeting, clock, date, top bar), and the grid takes its height;
+        // the dock keeps its place, which is measured from the bottom.
+        if (!cfg.showHeader) ((View) findViewById(R.id.leftBlock).getParent()).setVisibility(View.GONE);
+        if (cfg.statusPill) {
+            statusPill = StatusPill.create(this, density, cfg.dockOpacity);
+            ClockFormat.apply(statusPill, cfg.clockFormat);
+            // Its right edge lines up with the dock band's.
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+            lp.topMargin = Math.round(30 * density);
+            lp.rightMargin = Math.round(58 * density);
+            root.addView(statusPill, root.indexOfChild(findViewById(R.id.hero)) + 1, lp);
+        }
         if (festive) glass.setAccent(festival.accentColor());
         ambient = findViewById(R.id.ambient);
         // The glow is one bitmap, so its alpha can be applied while drawing it. Otherwise every frame of
@@ -544,13 +599,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroDotsShown = cfg.cinematicDots;
         cinematicWhiteFocus = cfg.cinematicWhiteFocus;
         heroArtAlpha = cfg.cinematicArt / 100f;
+        heroArtTarget = heroArtAlpha;
         if (cinematic) setUpCinematicShelf(cfg.cinematicScrim);
+        if (cinematic) shelfArt = new ShelfArt(Config.dir(this), getResources().getDisplayMetrics().widthPixels);
+        coverShelf = cinematic && cfg.liftFocus && cfg.animations && heroArtAlpha >= 1f;
+        if (coverShelf) {
+            heroArtTop = new ImageView(this);
+            heroArtTop.setScaleType(ImageView.ScaleType.FIT_XY);
+            heroArtTop.setAlpha(0f);
+            heroArtTop.forceHasOverlappingRendering(false);
+            heroArtTop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            root.addView(heroArtTop, root.indexOfChild(heroArt) + 1, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            shelfFront = heroArt;
+            skyVisible = sky.getVisibility() == View.VISIBLE;
+        }
         // dock_title false: the name above the dock (and the cinematic lines under it) never shows; the glow
         // still follows the dock.
         if (!cfg.dockTitle) hero.setVisibility(View.GONE);
         greeting = findViewById(R.id.greeting);
         clockBlock = findViewById(R.id.leftBlock);
-        clockRefresh = new ClockRefresh(clockBlock);
+        clockRefresh = new ClockRefresh(statusPill != null ? root : clockBlock);
         greetingColor = greeting.getCurrentTextColor();
         if (!cfg.showGreeting) greeting.setVisibility(View.GONE);
         // Keep the other header layouts as designed: their extra lines change the block's centre.
@@ -686,6 +755,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         grid.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
             @Override
             public void onChildViewAttachedToWindow(@NonNull View v) {
+                v.animate().cancel();   // a recycled tile may still carry setRowsHidden's fade
                 v.setAlpha(tileAlpha(grid.getChildAdapterPosition(v)));
             }
 
@@ -693,9 +763,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+        // lift shows the focused dock tile's name under it, so the band reaches down over the names as with always_show_names.
+        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, (cfg.alwaysShowNames || (cfg.liftFocus && cfg.animations)) && cfg.tileNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
                 singleRow, cfg.dockBandAll));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
+        hideRowsOnDock = !cfg.peekRows && dockRow && !singleRow;
+        rowsHidden = hideRowsOnDock;
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
             grid.setLayoutAnimation(new LayoutAnimationController(
@@ -716,7 +789,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Item height follows the tile size, which follows the columns and the rows that must fit (AppAdapter.tileWidthPx).
             int inner = (r - l) - grid.getPaddingLeft() - grid.getPaddingRight();
             int tileW = AppAdapter.tileWidthPx(inner, h, COLUMNS, rowsBelowDock, cfg.dockTitle, cfg.dockRow, density);
-            int itemH = AppAdapter.itemHeightPx(AppAdapter.tileHeightPx(tileW), density);
+            int itemH = AppAdapter.itemHeightPx(AppAdapter.tileHeightPx(tileW), true, cfg.tileNames, density);
             int dockRow = itemH + (int) (AppAdapter.DOCK_EXTRA_DP * density);   // item height plus DockDecoration offsets
             int gridRows = itemH * rowsBelowDock;
             // Keep the hero below the header when the library is enabled on a short screen,
@@ -1115,6 +1188,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (UiSounds.enabled()) UiSounds.refresh(this);
+        resumedHome = this;
+        hadFocusSinceResume = hasWindowFocus();
+        resumedAt = SystemClock.uptimeMillis();
+        focusNudgedAt = 0;
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1172,6 +1250,45 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 lastPetalShower = today;
                 handler.postDelayed(this::playPetalShower, 450);
             }
+        }
+    }
+
+    /**
+     * HomeKeyService saw a remote key go down. On this TV (MiTV-ASTR0, Android 14) Home has twice come up after a
+     * restart with the system routing keys and focus to its window while the window itself never heard it had focus,
+     * so every key was dropped ("Dropping event (no window focus)") and neither Home nor a trip to Settings fixed it.
+     * If this Home has been resumed for a while and its window has not had focus once since, the window is made
+     * unfocusable and focusable again so the system sends focus anew; if the next key still finds it without focus,
+     * Home is rebuilt with a new window (at most once a minute). A window that had focus and lost it to a dialog or
+     * another window is left alone, and while Control Center is up its own window has the keys.
+     */
+    static void keyDown(int keyCode) {
+        MainActivity home = resumedHome;
+        if (home == null || ControlCenterOverlay.isShowing()) return;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
+                home.healWindowFocus();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void healWindowFocus() {
+        if (hadFocusSinceResume || hasWindowFocus() || isFinishing()) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - resumedAt < 1500) return;   // the window may still be on its way in
+        if (focusNudgedAt == 0) {
+            focusNudgedAt = now;
+            Log.w("TvHome", "Home has had no window focus since it resumed; asking for focus again");
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            root.post(() -> w.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE));
+        } else if (now - focusNudgedAt >= 1000 && (focusRecreatedAt == 0 || now - focusRecreatedAt >= 60_000)) {
+            focusRecreatedAt = now;
+            Log.w("TvHome", "Home still has no window focus; rebuilding it");
+            recreate();
         }
     }
 
@@ -1243,6 +1360,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             ambient.setAlpha(0f);
             heroArt.animate().cancel();
             heroArt.setAlpha(0f);
+            clearShelfTop();
         }
         if (rebuild) reloadTiles();
         if (animate && entrance && animations && !reducedMotion) {
@@ -1293,6 +1411,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // An updated app may bring new artwork; the backdrop is cheap to make again.
         heroArtCache.clear();
         heroArtKey = null;
+        heroArtKey = null;
         // One LEANBACK query for both the tiles and the card checks.
         final List<ResolveInfo> leanback = getPackageManager().queryIntentActivities(
                 new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0);
@@ -1338,6 +1457,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (resumedHome == this) resumedHome = null;
         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
         // Only Home's own share is dropped: a key service that saw the same DOWN keeps its hold.
         RemoteKeys.release(this);
@@ -1349,6 +1469,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.animate().cancel();
         ambient.animate().cancel();
         heroArt.animate().cancel();
+        if (heroArtTop != null) heroArtTop.animate().cancel();
         handler.removeCallbacks(minuteTick);
         handler.removeCallbacks(openWhenOnline);
         startPending = null;   // leaving Home before the network came back: the boot's app stays closed
@@ -1391,6 +1512,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         grid.setAdapter(null);
         grid.getRecycledViewPool().clear();
         heroArtCache.clear();
+        if (shelfArt != null) shelfArt.clear();
         heroArtKey = null;
         wallpaperPlayer.releaseForMemoryPressure();
         tileRefresh.invalidate();
@@ -1399,7 +1521,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        pillCovered = !hasFocus;
+        updateStatusPill(animations && !reducedMotion);
         if (hasFocus) {
+            hadFocusSinceResume = true;
             startPendingSettingsReorder();
             if (libraryFocusPending && appLibrary == null) focusLibrary();
             showCardPrompt();
@@ -1425,6 +1550,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         unregisterReceiver(packageReceiver);
         if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
         wallpaperPlayer.close();
+        if (shelfArt != null) shelfArt.shutdown();
         ConnectivityManager cm = getApplicationContext().getSystemService(ConnectivityManager.class);   // as registered
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
@@ -1490,7 +1616,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 return true;
             }
         }
-        if (!reordering) return super.dispatchKeyEvent(event);
+        // ui_sounds: an arrow nothing took moves focus here, with Home's sound in place of the system tick.
+        if (!reordering) return super.dispatchKeyEvent(event) || UiSounds.navigate(getWindow().getDecorView(), event);
         if (dockEditing) return dispatchDockEdit(event);
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         int code = event.getKeyCode();
@@ -1698,7 +1825,50 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (movingKey != null) {
             return pos != RecyclerView.NO_POSITION && movingKey.equals(adapter.keyAt(pos)) ? 1f : 0.45f;
         }
+        if (rowsHidden && !reordering && pos >= COLUMNS) return 0f;
         return GridNavigation.idleAlpha(pos, COLUMNS, dockEditing, dockEditSlot, reordering);
+    }
+
+    /**
+     * peek_rows false: hides the rows below the dock while focus is on it and brings them back when focus goes
+     * down (or to the library pill). Each tile fades on its own render node, so no layer covers the grid.
+     */
+    private void setRowsHidden(boolean hidden) {
+        if (!hideRowsOnDock || hidden == rowsHidden) return;
+        rowsHidden = hidden;
+        boolean animate = animations && !reducedMotion;
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View item = grid.getChildAt(i);
+            int pos = grid.getChildAdapterPosition(item);
+            if (pos < COLUMNS) continue;
+            float to = tileAlpha(pos);
+            item.animate().cancel();
+            if (!animate) {
+                item.setAlpha(to);
+                continue;
+            }
+            // While it fades, the tile's alpha goes straight onto its card, icon and name instead of through an
+            // offscreen buffer per tile per frame; the icon showing faintly through its card for a fifth of a
+            // second is not visible, the buffers' cost on this GPU is.
+            item.forceHasOverlappingRendering(false);
+            item.animate().alpha(to).setDuration(hidden ? 160 : 280)
+                    .withEndAction(() -> item.forceHasOverlappingRendering(true)).start();
+        }
+        updateStatusPill(animate);
+    }
+
+    /**
+     * The date and time belong to the shelf, as the name does: they go while the rows below are up (those take the
+     * screen's top), and while another window has the remote: Control Center's glass panel sits right over the
+     * pill and has its own clock, so the pill would show through it as a second, ghostly date.
+     */
+    private void updateStatusPill(boolean animate) {
+        if (statusPill == null) return;
+        float to = (!hideRowsOnDock || rowsHidden) && !pillCovered ? 1f : 0f;
+        if (statusPill.getAlpha() == to) return;
+        statusPill.animate().cancel();
+        if (animate) statusPill.animate().alpha(to).setDuration(to > 0f ? 280 : 120).start();
+        else statusPill.setAlpha(to);
     }
 
     /** Ends the mode and saves the order if it changed since the mode started. */
@@ -1921,7 +2091,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 else grid.smoothScrollBy(0, dy);
             }
             showHero(position, scroll ? r.top - dy : r.top);
+            // coverShelf: the softened wallpaper stays while the opaque shelf fades in over it and is taken away
+            // under the shelf once it covers the screen (setBackdropCovered), so the sharp picture never draws in
+            // between; three full-screen layers in the fade instead of five.
+            if (!coverShelf) wallpaperPlayer.setSoftened(false, animations && !reducedMotion);
+            setRowsHidden(true);
         } else {
+            // grid_blur: below the dock the wallpaper softens, as the top shelf does on tvOS. Under an opaque shelf
+            // it is put in place at once, and the shelf fading off shows it.
+            wallpaperPlayer.setSoftened(dockRow, animations && !reducedMotion && !backdropCovered);
+            setRowsHidden(false);
             // Below the dock (or in a plain grid) the glow follows the tile without the big name; letting it
             // fade out left the grid on plain black.
             showGlowOnly(position);
@@ -1958,7 +2137,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void showHero(int position, float dockTopInRoot) {
         String label = adapter.labelAt(position);
         int color = adapter.ambientColorAt(position);
-        float y = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
+        // The band reaches about 20dp above the tiles; the shelf's last line sits 14dp above the band.
+        heroBottom = dockTopInRoot - 34 * density;
+        float y = heroBottom - hero.getHeight();
         boolean changed = !label.contentEquals(heroName.getText());
         if (cinematic && heroArtAlpha > 0f) showHeroArt(position);
 
@@ -2038,9 +2219,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * scrimPercent of its strength (cinematic_scrim). cinematic_art 0 leaves the artwork out, 0 percent the scrim.
      */
     private void setUpCinematicShelf(int scrimPercent) {
-        heroName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f);
-        heroName.setLetterSpacing(-0.025f);
-        heroMeta.setVisibility(View.INVISIBLE);   // keeps its height, so the name does not jump when it fills in
+        heroName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f);
+        heroName.setLetterSpacing(-0.01f);
+        // Regular, not light: Chinese names fall back to the system's regular weight, and "CIBN酷喵" should not mix two.
+        heroName.setTypeface(UiFont.get(this, R.string.font_regular));
+        // No room is kept for the meta line: an app Home never opened has none, and its name sits right above the
+        // band. The shelf is placed by its bottom edge, so it grows upwards when the line comes and goes.
+        heroMeta.setVisibility(View.GONE);
+        ((ViewGroup.MarginLayoutParams) heroMeta.getLayoutParams()).topMargin = Math.round(8 * density);
+        hero.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (heroBottom >= 0f && b - t != ob - ot) v.setY(heroBottom - (b - t));
+        });
         heroDots.setVisibility(heroDotsShown ? View.VISIBLE : View.GONE);
         heroArt.setVisibility(heroArtAlpha > 0f ? View.VISIBLE : View.GONE);
         // One stretched bitmap: apply its alpha while drawing instead of through an offscreen buffer.
@@ -2085,34 +2274,155 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             fadeHeroArt(420);
             return;
         }
+        heroArtKey = key;
+        // The theme's own picture for this app, when it has one: kept ones show at once; otherwise the softened
+        // art stands in while it decodes, and the picture replaces it if the app still has focus.
+        String pkg = adapter.packageAt(position);
+        Bitmap photo = shelfArt == null ? null : shelfArt.cached(pkg);
+        if (photo != null) {
+            swapHeroArt(photo, true);
+            return;
+        }
+        if (shelfArt != null && shelfArt.has(pkg)) {
+            shelfArt.load(pkg, b -> {
+                if (!key.equals(heroArtKey)) return;
+                if (heroShown) swapHeroArt(b, true);
+                else heroArtKey = null;   // focus left the dock meanwhile: pick the picture up next time
+            });
+        }
         Bitmap art = heroArtCache.get(key);
         if (art == null) {
             art = HeroArt.from(adapter.artworkAt(position));
+            // The lifted (tvOS) home keeps the generated shelf dark; the classic cinematic shelf stays as it was.
+            if (adapter.lifts()) art = HeroArt.deepen(art, adapter.ambientColorAt(position));
             if (art != null) heroArtCache.put(key, art);
         }
-        heroArtKey = key;
-        final Bitmap next = art;
+        swapHeroArt(art, false);
+    }
+
+    /** Fades heroArt over to this bitmap: a theme's picture fills the screen sharp and opaque, the softened art stretches. */
+    private void swapHeroArt(Bitmap next, boolean photo) {
+        if (coverShelf) {
+            crossfadeShelf(next, photo);
+            return;
+        }
+        heroArt.animate().cancel();
+        ImageView.ScaleType type = photo ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_XY;
+        float target = photo ? 1f : heroArtAlpha;
         if (!animations || reducedMotion || heroArt.getAlpha() == 0f) {
+            heroArt.setScaleType(type);
             heroArt.setImageBitmap(next);
+            heroArtTarget = target;
             fadeHeroArt(600);
             return;
         }
         heroArt.animate().alpha(0f).setDuration(140).withEndAction(() -> {
+            heroArt.setScaleType(type);
             heroArt.setImageBitmap(next);
-            heroArt.animate().alpha(heroArtAlpha).setDuration(420).start();
+            heroArtTarget = target;
+            heroArt.animate().alpha(target).setDuration(420).start();
         }).start();
     }
 
     private void fadeHeroArt(int ms) {
-        if (!animations) heroArt.setAlpha(heroArtAlpha);
-        else heroArt.animate().alpha(heroArtAlpha).setDuration(reducedMotion ? Math.min(ms, Motion.REDUCED_MS) : ms).start();
+        if (coverShelf) {
+            // The same app again (back on the dock): its layer fades back in, then covers the wallpaper.
+            ImageView front = shelfFront;
+            front.animate().cancel();
+            if (front.getAlpha() >= 1f || reducedMotion) {
+                front.setAlpha(1f);
+                coverWhenShown(front);
+            } else {
+                front.animate().alpha(1f).setDuration(ms).withEndAction(() -> coverWhenShown(front)).start();
+            }
+            return;
+        }
+        if (!animations) heroArt.setAlpha(heroArtTarget);
+        else heroArt.animate().alpha(heroArtTarget).setDuration(reducedMotion ? Math.min(ms, Motion.REDUCED_MS) : ms).start();
+    }
+
+    /**
+     * coverShelf: shows this picture over whatever the shelf shows now, without a dip in between. With the top
+     * layer (partly) showing, the picture goes on the bottom layer, opaque, and the top fades off it; with only the
+     * bottom showing, the picture fades in on the top layer and the bottom goes clear under it; with nothing
+     * showing (just back on the dock), it fades in on the bottom layer over the wallpaper.
+     */
+    private void crossfadeShelf(Bitmap next, boolean photo) {
+        ImageView.ScaleType type = photo ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_XY;
+        ImageView bottom = heroArt, top = heroArtTop;
+        bottom.animate().cancel();
+        top.animate().cancel();
+        if (reducedMotion) {
+            bottom.setScaleType(type);
+            bottom.setImageBitmap(next);
+            bottom.setAlpha(1f);
+            top.setAlpha(0f);
+            shelfFront = bottom;
+            coverWhenShown(bottom);
+            return;
+        }
+        if (top.getAlpha() > 0f) {
+            bottom.setScaleType(type);
+            bottom.setImageBitmap(next);
+            bottom.setAlpha(1f);
+            shelfFront = bottom;
+            top.animate().alpha(0f).setDuration(320).withEndAction(() -> coverWhenShown(bottom)).start();
+        } else if (bottom.getAlpha() > 0f) {
+            top.setScaleType(type);
+            top.setImageBitmap(next);
+            shelfFront = top;
+            top.animate().alpha(1f).setDuration(320).withEndAction(() -> {
+                bottom.setAlpha(0f);
+                coverWhenShown(top);
+            }).start();
+        } else {
+            bottom.setScaleType(type);
+            bottom.setImageBitmap(next);
+            shelfFront = bottom;
+            bottom.animate().alpha(1f).setDuration(420).withEndAction(() -> coverWhenShown(bottom)).start();
+        }
+    }
+
+    /** Covers the wallpaper once this layer is the shelf's and fully shown, and focus is still on the dock. */
+    private void coverWhenShown(ImageView layer) {
+        if (heroShown && layer == shelfFront && layer.getAlpha() >= 1f) setBackdropCovered(true);
+    }
+
+    /**
+     * coverShelf: clears the top layer at once and brings the wallpaper back (the shelf went at once too). The front
+     * layer keeps its picture, so the same app focused again only fades it back in.
+     */
+    private void clearShelfTop() {
+        if (!coverShelf) return;
+        heroArtTop.animate().cancel();
+        heroArtTop.setAlpha(0f);
+        setBackdropCovered(false);
+    }
+
+    /** coverShelf: focus went below the dock; the shelf fades off the wallpaper while grid_blur softens it. */
+    private void fadeShelfOut() {
+        setBackdropCovered(false);
+        heroArt.animate().cancel();
+        heroArtTop.animate().cancel();
+        heroArt.animate().alpha(0f).setDuration(300).start();
+        heroArtTop.animate().alpha(0f).setDuration(300).start();
+    }
+
+    /** Hides the wallpaper and sky under an opaque shelf, or shows them again (coverShelf only). */
+    private void setBackdropCovered(boolean covered) {
+        if (!coverShelf || covered == backdropCovered) return;
+        backdropCovered = covered;
+        // The grid's softened wallpaper, kept while the shelf faded in over it, goes now that nothing shows it.
+        if (covered) wallpaperPlayer.setSoftened(false, false);
+        wallpaperPlayer.setCovered(covered);
+        if (skyVisible) sky.setVisibility(covered ? View.INVISIBLE : View.VISIBLE);
     }
 
     /** "Last opened yesterday, 9:40 PM", the time in white; nothing (but the same height) when it was never seen. */
     private void updateHeroMeta(int position) {
         long when = LastOpened.get(this, adapter.packageAt(position));
         if (when <= 0) {
-            heroMeta.setVisibility(View.INVISIBLE);
+            heroMeta.setVisibility(View.GONE);
             return;
         }
         String rel = LastOpened.describe(this, when);
@@ -2241,8 +2551,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.animate().cancel();
         ambient.animate().cancel();
         hero.setAlpha(0f);
-        heroArt.animate().cancel();
-        heroArt.setAlpha(0f);
+        if (coverShelf && !reducedMotion) {
+            fadeShelfOut();
+        } else {
+            heroArt.animate().cancel();
+            heroArt.setAlpha(0f);
+            clearShelfTop();
+        }
         heroShown = false;
         if (!ambientGlow) return;
         if (!animations || reducedMotion) {
@@ -2273,14 +2588,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         ambient.animate().cancel();
         heroArt.animate().cancel();
         heroShown = false;
+        setBackdropCovered(false);   // the wallpaper has to be there before the shelf fades off it
         if (animations && !reducedMotion) {
             hero.animate().alpha(0f).setDuration(160).start();
             if (ambientGlow) ambient.animate().alpha(0f).setDuration(300).start();
             heroArt.animate().alpha(0f).setDuration(300).start();
+            if (heroArtTop != null) {
+                heroArtTop.animate().cancel();
+                heroArtTop.animate().alpha(0f).setDuration(300).start();
+            }
         } else {
             hero.setAlpha(0f);
             ambient.setAlpha(0f);
             heroArt.setAlpha(0f);
+            clearShelfTop();
         }
     }
 
@@ -2515,13 +2836,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         focusTile(target);
         // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
-        grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
+        if (UiSounds.on()) UiSounds.move();
+        else grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
                 ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
         return true;
     }
 
     @Override public void onLibraryFocused() {
         libraryFocusPending = false;
+        wallpaperPlayer.setSoftened(dockRow, animations && !reducedMotion && !backdropCovered);
+        setRowsHidden(false);
         hideGlass();
         hideHero();
     }
@@ -2761,6 +3085,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void updateClockVisibility() {
         boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
         clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+        if (statusPill != null) statusPill.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
         handler.removeCallbacks(clockCheck);
         if (valid) {
             updateGreeting();

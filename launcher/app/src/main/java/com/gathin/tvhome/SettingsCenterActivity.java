@@ -135,6 +135,7 @@ public final class SettingsCenterActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        UiFont.install(this);
         setContentView(R.layout.activity_settings_center);
         density = getResources().getDisplayMetrics().density;
         choices = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
@@ -1313,7 +1314,8 @@ public final class SettingsCenterActivity extends Activity {
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
-        if (medium) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        if (UiFont.active(this)) t.setTypeface(UiFont.get(this, medium ? R.string.font_medium : R.string.font_regular));
+        else if (medium) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return t;
     }
 

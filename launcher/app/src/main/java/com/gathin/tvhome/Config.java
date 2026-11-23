@@ -152,6 +152,25 @@ final class Config {
     /** The header's Settings button opens SettingsCenterActivity instead of TV Settings (settings_center). Set after
      *  construction, like appearanceButton. */
     boolean settingsCenter;
+    /** focus_style lift: the focused tile itself rises (larger, shadowed, a sweep of light, a brief tilt) instead of the
+     *  floating glass, and names show under focused dock tiles too. Set after construction, like appearanceButton. */
+    boolean liftFocus;
+    /** launch_zoom: an app's window grows out of its tile. Set after construction, like appearanceButton. */
+    boolean launchZoom;
+    /** show_header false: no greeting, clock, date or top bar; top_bar_apps are tiles again. Set after construction. */
+    boolean showHeader = true;
+    /** grid_blur: the wallpaper softens while focus is below the dock (WallpaperPlayer). Set after construction. */
+    boolean gridBlur;
+    /** peek_rows false: the rows below the dock are hidden while focus is on it (MainActivity). Set after construction. */
+    boolean peekRows = true;
+    /** tile_names false: no names under the tiles (AppAdapter), and the rows sit closer. Set after construction. */
+    boolean tileNames = true;
+    /** status_pill: the date and time in a glass capsule at the top right (StatusPill). Set after construction. */
+    boolean statusPill;
+    /** ui_font: a font family under /system/fonts for all of the launcher's text, or "" for the bundled fonts (UiFont). */
+    String uiFont = "";
+    /** ui_sounds: Home's own focus and open sounds in place of the system tick (UiSounds). Set after construction. */
+    boolean uiSounds;
     /** The App library pill after the last Home row; false hides it while libraryButton is on (show_library_pill). */
     final boolean showLibraryPill;
     /** With icon_only_buttons, the Wi-Fi pill keeps the network name up to this width in dp (0: icon only). */
@@ -680,6 +699,22 @@ final class Config {
             glassStyle = string(json, "glass_style", glassStyle);
         }
         // A top-bar app is moved there, not copied: it leaves the grid.
+        // show_header false: there is no top bar to hold them, so top_bar_apps stay tiles.
+        boolean showHeader = res.getBoolean(R.bool.show_header);
+        if (json != null) showHeader = bool(json, "show_header", showHeader);
+        if (!showHeader) topBarApps = new ArrayList<>();
+        boolean gridBlur = res.getBoolean(R.bool.grid_blur);
+        if (json != null) gridBlur = bool(json, "grid_blur", gridBlur);
+        boolean peekRows = res.getBoolean(R.bool.peek_rows);
+        if (json != null) peekRows = bool(json, "peek_rows", peekRows);
+        boolean tileNames = res.getBoolean(R.bool.tile_names);
+        if (json != null) tileNames = bool(json, "tile_names", tileNames);
+        boolean statusPill = res.getBoolean(R.bool.status_pill);
+        if (json != null) statusPill = bool(json, "status_pill", statusPill);
+        String uiFont = res.getString(R.string.ui_font).trim();
+        if (json != null) uiFont = json.optString("ui_font", uiFont).trim();
+        boolean uiSounds = res.getBoolean(R.bool.ui_sounds);
+        if (json != null) uiSounds = bool(json, "ui_sounds", uiSounds);
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
         // A theme push or reset invalidates choices made on the TV. On first use, remember the
         // current theme without clearing choices from an older launcher version.
@@ -733,6 +768,10 @@ final class Config {
         if (json != null) appearanceButton = bool(json, "appearance_button", appearanceButton);
         boolean settingsCenter = res.getBoolean(R.bool.settings_center);
         if (json != null) settingsCenter = bool(json, "settings_center", settingsCenter);
+        String focusStyle = res.getString(R.string.focus_style);
+        if (json != null) focusStyle = string(json, "focus_style", focusStyle);
+        boolean launchZoom = res.getBoolean(R.bool.launch_zoom);
+        if (json != null) launchZoom = bool(json, "launch_zoom", launchZoom);
         Config config = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,
@@ -751,6 +790,15 @@ final class Config {
                 settingsKeyClearTask);
         config.appearanceButton = appearanceButton;
         config.settingsCenter = settingsCenter;
+        config.liftFocus = "lift".equals(focusStyle);
+        config.launchZoom = launchZoom;
+        config.showHeader = showHeader;
+        config.gridBlur = gridBlur;
+        config.peekRows = peekRows;
+        config.tileNames = tileNames;
+        config.statusPill = statusPill;
+        config.uiFont = uiFont;
+        config.uiSounds = uiSounds;
         return config;
     }
 

@@ -567,6 +567,38 @@
          faint outer glow), rim (the crisp rim alone, no sheen, fill or glow, for a quiet focus over a wallpaper) or
          halo (the rim with a lighter outer glow). Can also be set with "glass_style": "rim" in a theme's config.json. -->
     <string name="glass_style" translatable="false">glass</string>
+    <!-- How a focused tile shows focus: glass (the default: the floating glass highlight springs between the tiles) or
+         lift, as on tvOS: the tile itself rises toward you, larger and with a soft shadow under it, a band of light sweeps
+         across it in the direction focus moved and it tilts that way for a moment; no glass is drawn, and the name shows
+         under every focused tile, the dock's too. "focus_style": "lift" in a theme's config.json. -->
+    <string name="focus_style" translatable="false">glass</string>
+    <!-- An app's window grows out of its tile when it opens, instead of the plain fade (the TV's transition animations
+         must be on). "launch_zoom": true in a theme's config.json. -->
+    <bool name="launch_zoom">false</bool>
+    <!-- The header: greeting, clock, date and the top bar's buttons. false leaves the space above the dock to the
+         wallpaper and the top shelf, as on tvOS; top_bar_apps then show as tiles, and Inputs, network and Settings are
+         reached from the Control Center (app_keys hold:...:control_center) or the remote's own buttons.
+         "show_header": false in a theme's config.json. -->
+    <bool name="show_header">true</bool>
+    <!-- The wallpaper blurs and darkens while focus is in the rows below the dock, and clears again on the dock, as
+         tvOS softens its top shelf when you move into the grid. "grid_blur": true in a theme's config.json. -->
+    <bool name="grid_blur">false</bool>
+    <!-- false: while focus is on the dock, the rows below it are hidden instead of peeking in under it; Down
+         brings them in. "peek_rows": false in a theme's config.json. -->
+    <bool name="peek_rows">true</bool>
+    <!-- false: no app names under the tiles, not even under the focused one, and the rows close up by the room the
+         names took. "tile_names": false in a theme's config.json. -->
+    <bool name="tile_names">true</bool>
+    <!-- true: the date and time at the top right in a capsule of the cinematic band's dark glass (tvOS 26), shown while
+         focus is on the dock. "status_pill": true in a theme's config.json. -->
+    <bool name="status_pill">false</bool>
+    <!-- A font family the TV has under /system/fonts (its -Regular, -Medium and -Semibold files) for all of the
+         launcher's text, Latin and Chinese alike; empty keeps the bundled Outfit. "ui_font": "MiSans" in a theme's
+         config.json on Xiaomi TVs. -->
+    <string name="ui_font" translatable="false"></string>
+    <!-- true: Home and Control Center play their own soft focus and open sounds (res/raw/ui_move, ui_select) instead of
+         the system's tick, while the TV's touch sounds are on. "ui_sounds": true in a theme's config.json. -->
+    <bool name="ui_sounds">false</bool>
 
     <!-- Tiles drawn from the app's icon and name instead of its banner (for banners that crop badly). -->
     <string-array name="icon_tiles" translatable="false">

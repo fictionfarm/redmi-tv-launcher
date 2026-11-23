@@ -51,6 +51,93 @@ final class HeroArt {
         return out;
     }
 
+    /**
+     * Darkens the artwork into a backdrop for the lifted (tvOS) shelf, reduced first to its colours (colourField):
+     * brightness goes into a low band, so a
+     * white or bright banner never floods the screen, and the near-grey parts take the app's accent hue, so a logo
+     * on white gives a dark wash in the logo's colour instead of grey. Changes art in place and returns it.
+     */
+    static Bitmap deepen(Bitmap art, int accent) {
+        if (art == null || !art.isMutable()) return art;
+        int w = art.getWidth(), h = art.getHeight();
+        int[] px = new int[w * h];
+        art.getPixels(px, 0, w, 0, 0, w, h);
+        colourField(px, w, h);
+        float[] a = new float[3], hsv = new float[3];
+        Color.colorToHSV(accent, a);
+        for (int i = 0; i < px.length; i++) {
+            Color.colorToHSV(px[i], hsv);
+            float grey = Math.max(0f, Math.min(1f, (0.35f - hsv[1]) / 0.35f));
+            if (grey > 0f && a[1] >= 0.2f) {
+                hsv[0] = a[0];
+                hsv[1] = hsv[1] + (a[1] * 0.8f - hsv[1]) * grey;
+            }
+            // A little less colour all round, so a vivid banner (a green, an orange) sits with the others.
+            hsv[1] *= 0.85f;
+            // Lower rows a little darker still, towards the dock.
+            float row = (i / w) / (float) (h - 1);
+            hsv[2] = (0.10f + hsv[2] * 0.36f) * (1f - 0.25f * row);
+            px[i] = Color.HSVToColor(hsv);
+        }
+        art.setPixels(px, 0, w, 0, 0, w, h);
+        return art;
+    }
+
+    /**
+     * Keeps the artwork's colours and drops its shapes: the average colour of each of 3×2 cells, blended smoothly
+     * between the cells' centres. A banner's logo otherwise survives the blur as a soft blob behind the shelf's name.
+     */
+    private static void colourField(int[] px, int w, int h) {
+        final int cols = 3, rows = 2;
+        float[] r = new float[cols * rows], g = new float[cols * rows], b = new float[cols * rows];
+        int[] n = new int[cols * rows];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int c = (y * rows / h) * cols + x * cols / w;
+                int p = px[y * w + x];
+                r[c] += (p >> 16) & 0xFF;
+                g[c] += (p >> 8) & 0xFF;
+                b[c] += p & 0xFF;
+                n[c]++;
+            }
+        }
+        for (int c = 0; c < n.length; c++) {
+            if (n[c] == 0) continue;
+            r[c] /= n[c];
+            g[c] /= n[c];
+            b[c] /= n[c];
+        }
+        for (int y = 0; y < h; y++) {
+            float fy = clamp((y + 0.5f) * rows / h - 0.5f, 0f, rows - 1);
+            int y0 = (int) fy, y1 = Math.min(y0 + 1, rows - 1);
+            float ty = smooth(fy - y0);
+            for (int x = 0; x < w; x++) {
+                float fx = clamp((x + 0.5f) * cols / w - 0.5f, 0f, cols - 1);
+                int x0 = (int) fx, x1 = Math.min(x0 + 1, cols - 1);
+                float tx = smooth(fx - x0);
+                int c00 = y0 * cols + x0, c01 = y0 * cols + x1, c10 = y1 * cols + x0, c11 = y1 * cols + x1;
+                px[y * w + x] = 0xFF000000
+                        | Math.round(mix(r, c00, c01, c10, c11, tx, ty)) << 16
+                        | Math.round(mix(g, c00, c01, c10, c11, tx, ty)) << 8
+                        | Math.round(mix(b, c00, c01, c10, c11, tx, ty));
+            }
+        }
+    }
+
+    private static float mix(float[] v, int c00, int c01, int c10, int c11, float tx, float ty) {
+        float top = v[c00] + (v[c01] - v[c00]) * tx;
+        float bottom = v[c10] + (v[c11] - v[c10]) * tx;
+        return Math.max(0f, Math.min(255f, top + (bottom - top) * ty));
+    }
+
+    private static float smooth(float t) {
+        return t * t * (3f - 2f * t);
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
     private static void saturate(int[] px) {
         for (int i = 0; i < px.length; i++) {
             int p = px[i];

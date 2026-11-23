@@ -6,6 +6,8 @@ import java.util.regex.Pattern;
 /** The files ThemeProvider may write or delete under Config.dir, by the URI's path segments. */
 final class ThemeFiles {
     static final String WALLPAPERS = "wallpapers";
+    /** Top shelf pictures, one per app: shelf/<package>.jpg (or .png, .webp), shown behind the dock (ShelfArt). */
+    static final String SHELF = "shelf";
     /** The names tools/theme.sh accepts for a collection image, and the types WallpaperRotation reads. */
     private static final Pattern IMAGE = Pattern.compile("[A-Za-z0-9_.-]+\\.(jpg|jpeg|png|webp)",
             Pattern.CASE_INSENSITIVE);
@@ -23,6 +25,9 @@ final class ThemeFiles {
         if (segments.size() == 2 && WALLPAPERS.equals(segments.get(0))
                 && (collectionImage(segments.get(1)) || WallpaperCaptions.FILE_NAME.equals(segments.get(1)))) {
             return WALLPAPERS + "/" + segments.get(1);
+        }
+        if (segments.size() == 2 && SHELF.equals(segments.get(0)) && collectionImage(segments.get(1))) {
+            return SHELF + "/" + segments.get(1);
         }
         return null;
     }

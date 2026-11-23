@@ -130,13 +130,15 @@ final class ControlCenter {
             @Override
             public boolean dispatchKeyEvent(KeyEvent event) {
                 keepOpen();
-                return handleKey(event) || super.dispatchKeyEvent(event);
+                return handleKey(event) || super.dispatchKeyEvent(event) || UiSounds.navigate(this, event);
             }
         };
+        UiFont.install(ctx, LayoutInflater.from(ctx));
         LayoutInflater.from(ctx).inflate(R.layout.activity_control_center, root, true);
         density = ctx.getResources().getDisplayMetrics().density;
         animatorScale = Settings.Global.getFloat(ctx.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
         config = Config.load(ctx);
+        UiSounds.init(ctx, config.uiSounds);
         reducedMotion = config.reducedMotion;
         audio = ctx.getSystemService(AudioManager.class);
 
@@ -238,11 +240,15 @@ final class ControlCenter {
         ImageView glyph = new ImageView(ctx);
         glyph.setImageResource(c.icon);
         glyph.setColorFilter(GLYPH);
-        b.addView(glyph, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        b.addView(glyph, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
         c.view = b;
         c.glyph = glyph;
         b.setOnFocusChangeListener((v, has) -> focusButton(c, has));
-        b.setOnClickListener(v -> select(c));
+        b.setSoundEffectsEnabled(!UiSounds.enabled());
+        b.setOnClickListener(v -> {
+            UiSounds.select();
+            select(c);
+        });
         return b;
     }
 
@@ -432,7 +438,11 @@ final class ControlCenter {
         row.addView(r.check, cp);
         r.view = row;
         row.setOnFocusChangeListener((v, has) -> paintRow(r, has));
-        if (action != null) row.setOnClickListener(v -> action.run());
+        row.setSoundEffectsEnabled(!UiSounds.enabled());
+        if (action != null) row.setOnClickListener(v -> {
+            UiSounds.select();
+            action.run();
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (module.getChildCount() > 0) lp.topMargin = dp(2);

@@ -185,6 +185,7 @@ public class AerialActivity extends Activity {
             finish();
             return;
         }
+        UiFont.install(this);
         setContentView(R.layout.activity_aerial);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN

@@ -48,6 +48,17 @@ final class WallpaperPlayer {
     private final int dimColor;
     /** The picture on screen, released once the next one has been drawn. */
     private Bitmap current;
+    /**
+     * grid_blur: the picture blurred and darkened, shown over it while focus is below the dock, as tvOS softens its top
+     * shelf when you move into the grid. A few dozen pixels across, stretched over the screen by the GPU's filtering,
+     * which reads as a blur without the cost of one; null when off.
+     */
+    private final ImageView soft;
+    private boolean softShown;
+    /** The softened picture is fully shown, so the sharp one under it need not draw. */
+    private boolean softFull;
+    /** An opaque top shelf covers both pictures (setCovered). */
+    private boolean covered;
     private boolean active;
     private boolean closed;
     private boolean loading;
@@ -91,8 +102,21 @@ final class WallpaperPlayer {
         names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
                 ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
         caption = names.isEmpty() ? null : makeCaption(context, root);
-        if (config.wallpaperEnabled && !files.isEmpty()) {
+        boolean pictures = config.wallpaperEnabled && !files.isEmpty();
+        soft = pictures && config.gridBlur ? new ImageView(context) : null;
+        if (soft != null) {
+            soft.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            soft.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            soft.setAlpha(0f);
+            // One bitmap: apply its alpha while drawing instead of through a full-screen offscreen buffer.
+            soft.forceHasOverlappingRendering(false);
+            soft.setVisibility(View.INVISIBLE);   // never GONE: switching out of GONE lays the screen out again
+        }
+        if (pictures) {
             root.addView(image, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            // Right over the picture, under everything the launcher draws on it.
+            if (soft != null) root.addView(soft, 1, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             showFirst();
         }
@@ -109,7 +133,7 @@ final class WallpaperPlayer {
         File first = WallpaperRotation.find(playable, previous);
         if (first == null) first = WallpaperRotation.pick(playable, previous, order, random);
         while (first != null) {
-            Bitmap bitmap = decode(first);
+            Decoded bitmap = decode(first);
             if (bitmap != null) {
                 show(bitmap);
                 // The picture covers the whole screen: the root's plain colour under it is overdraw.
@@ -141,6 +165,7 @@ final class WallpaperPlayer {
     void releaseForMemoryPressure() {
         if (current == null) return;
         image.setImageDrawable(null);
+        if (soft != null) soft.setImageDrawable(null);
         // The renderer may still have a queued frame that references this hardware bitmap. Drop our references and
         // let Android reclaim its native buffer after rendering releases it instead of recycling it mid-frame.
         current = null;
@@ -179,11 +204,11 @@ final class WallpaperPlayer {
         File next = selected;
         loading = true;
         decoder.execute(() -> {
-            Bitmap bitmap = decode(next);
+            Decoded bitmap = decode(next);
             root.post(() -> {
                 loading = false;
                 if (closed || !active) {
-                    if (bitmap != null) bitmap.recycle();
+                    if (bitmap != null) bitmap.full.recycle();
                     return;
                 }
                 if (bitmap == null) {
@@ -266,16 +291,93 @@ final class WallpaperPlayer {
     }
 
     /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */
-    private void show(Bitmap bitmap) {
+    private void show(Decoded decoded) {
+        Bitmap bitmap = decoded.full;
         Bitmap old = current;
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
         image.setImageBitmap(bitmap);
+        if (soft != null) soft.setImageBitmap(decoded.soft);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
     }
 
-    private Bitmap decode(File file) {
+    /**
+     * grid_blur: shows the softened picture (focus went below the dock) or takes it away (back on the dock), fading
+     * over a third of a second, or at once without animations.
+     */
+    void setSoftened(boolean on, boolean animate) {
+        if (soft == null || on == softShown) return;
+        softShown = on;
+        soft.animate().cancel();
+        // The sharp picture draws again before the softened one starts to clear off it.
+        softFull = false;
+        updateImage();
+        if (on) soft.setVisibility(covered ? View.INVISIBLE : View.VISIBLE);
+        if (!animate) {
+            soft.setAlpha(on ? 1f : 0f);
+            if (!on) soft.setVisibility(View.INVISIBLE);
+            softFull = on;
+            updateImage();
+            return;
+        }
+        // Once the softened picture is opaque over the whole screen, the sharp one stops drawing under it.
+        soft.animate().alpha(on ? 1f : 0f).setDuration(on ? 360 : 260)
+                .withEndAction(() -> {
+                    if (!softShown) soft.setVisibility(View.INVISIBLE);
+                    softFull = softShown;
+                    updateImage();
+                }).start();
+    }
+
+    /** The sharp picture draws unless an opaque shelf or the fully shown softened picture covers it. */
+    private void updateImage() {
+        int v = covered || softFull ? View.INVISIBLE : View.VISIBLE;
+        if (image.getVisibility() != v) image.setVisibility(v);
+    }
+
+    /**
+     * An opaque top shelf covers the screen (MainActivity.setBackdropCovered): the pictures stop drawing under it,
+     * and come back as they were before it fades.
+     */
+    void setCovered(boolean covered) {
+        this.covered = covered;
+        updateImage();
+        if (soft != null) soft.setVisibility(!covered && softShown ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    /** A decoded picture and, for grid_blur, its softened copy (or null). */
+    private static final class Decoded {
+        final Bitmap full;
+        final Bitmap soft;
+
+        Decoded(Bitmap full, Bitmap soft) {
+            this.full = full;
+            this.soft = soft;
+        }
+    }
+
+    /**
+     * The picture at a few dozen pixels across, darkened. Two filtered steps down, so every small pixel averages a
+     * patch of the picture rather than sampling a few of its pixels; stretched back over the screen it is a soft blur.
+     */
+    private static Bitmap soften(Bitmap picture) {
+        try {
+            int w = picture.getWidth(), h = picture.getHeight();
+            Bitmap half = Bitmap.createScaledBitmap(picture, Math.max(1, w / 8), Math.max(1, h / 8), true);
+            Bitmap small = Bitmap.createScaledBitmap(half, 48, Math.max(1, Math.round(48f * h / w)), true);
+            if (half != small && half != picture) half.recycle();
+            Bitmap out = small.isMutable() && small.getConfig() == Bitmap.Config.ARGB_8888 ? small
+                    : small.copy(Bitmap.Config.ARGB_8888, true);
+            if (out != small) small.recycle();
+            new Canvas(out).drawColor(0x8C000000);
+            return out;
+        } catch (Exception | OutOfMemoryError failure) {
+            return null;
+        }
+    }
+
+    private Decoded decode(File file) {
         try {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inJustDecodeBounds = true;
@@ -297,12 +399,13 @@ final class WallpaperPlayer {
             Bitmap decoded = BitmapFactory.decodeFile(file.getPath(), options);
             if (decoded == null) return null;
             if (dimColor != 0) new Canvas(decoded).drawColor(dimColor);
+            Bitmap softened = soft != null ? soften(decoded) : null;
             // One copy in GPU memory instead of a software bitmap plus its texture; the decode stays off the UI
             // thread for rotations, and Home's return no longer uploads 4-8 MB to the GPU.
             Bitmap gpu = decoded.copy(Bitmap.Config.HARDWARE, false);
-            if (gpu == null) return decoded;
+            if (gpu == null) return new Decoded(decoded, softened);
             decoded.recycle();
-            return gpu;
+            return new Decoded(gpu, softened);
         } catch (Exception | OutOfMemoryError failure) {
             return null;
         }
