@@ -80,11 +80,13 @@ public class HomeKeyService extends AccessibilityService {
     /** app_keys "front:" entries; the package in front goes to RemoteKeys.frontPackage, for both helpers. */
     private Map<Integer, String> frontAppKeys = Collections.emptyMap();
     private Map<Integer, String> frontAppScancodes = Collections.emptyMap();
+    /** pause_key_filter_apps with key_filter: window events tell GamepadPassthrough which app is in front. */
+    private boolean watchPauseApps;
     /** power_on_home_always: Home at every power-on, not only over Live TV. */
     private boolean powerOnAlways;
     /** power_on_home: re-arms after the screen turns on; null unless the key is on. */
     private BroadcastReceiver screenOnReceiver;
-    /** Stops key filtering while a game controller is connected or after a volume change; null unless gamepad_passthrough or volume_pauses_filter, and key_filter, or before the unlock. */
+    /** Stops key filtering while a game controller is connected, after a volume change or while a pause_key_filter_apps app is in front; null unless one of those is on, and key_filter, or before the unlock. */
     private GamepadPassthrough gamepads;
     /** Screen-off receiver while guard_off_in_standby is set; null otherwise. */
     private BroadcastReceiver standbyExit;
@@ -229,6 +231,7 @@ public class HomeKeyService extends AccessibilityService {
         frontAppKeys = RemoteKeys.parseFrontAppKeys(config.appKeys);
         frontAppScancodes = RemoteKeys.parseFrontAppScancodes(config.appKeys);
         boolean watchFront = !frontAppKeys.isEmpty() || !frontAppScancodes.isEmpty();
+        watchPauseApps = config.keyFilter && !config.pauseKeyFilterApps.isEmpty();
         stockHome.clear();
         stockHomePackage = config.stockHomeRedirect;
         if (!config.stockHomeRedirect.isEmpty()) {
@@ -251,9 +254,10 @@ public class HomeKeyService extends AccessibilityService {
             screenOnReceiver = null;
             powerOnUntil = 0;
         }
-        // home_key_service.xml subscribes to no events, so the redirects ask for window changes only when one is on.
+        // home_key_service.xml subscribes to no events, so the redirects, "front:" keys and pause_key_filter_apps ask
+        // for window changes only when one is on.
         AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront)) {
+        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront || watchPauseApps)) {
             info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
             // setServiceInfo() rewrites flags and drops the XML's flagRequestFilterKeyEvents, so a
             // key_filter build that also uses a window-watching redirect loses key filtering (gear/app
@@ -354,13 +358,15 @@ public class HomeKeyService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
-        // app_keys "front:" entries: only activities count, so a toast or the volume bar doesn't change the app in front.
-        if ((!frontAppKeys.isEmpty() || !frontAppScancodes.isEmpty())
+        // app_keys "front:" entries and pause_key_filter_apps: only activities count, so a toast, the volume bar or
+        // Control Center doesn't change the app in front.
+        if ((!frontAppKeys.isEmpty() || !frontAppScancodes.isEmpty() || watchPauseApps)
                 && event.getPackageName() != null && event.getClassName() != null) {
             try {
                 ComponentName window = new ComponentName(event.getPackageName().toString(), event.getClassName().toString());
                 getPackageManager().getActivityInfo(window, 0);
                 RemoteKeys.frontPackage = window.getPackageName();
+                GamepadPassthrough.frontApp(window.getPackageName());
             } catch (PackageManager.NameNotFoundException notAnActivity) {
                 // a dialog, panel or overlay: the app under it is still in front
             }

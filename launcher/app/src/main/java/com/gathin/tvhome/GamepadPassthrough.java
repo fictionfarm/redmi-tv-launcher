@@ -11,6 +11,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.InputDevice;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Stops HomeKeyService and InputKeyService filtering keys while a game controller is connected. With key filtering on,
  * Android routes every key through the accessibility layer and re-injects the ones the service passes on, and games
@@ -24,6 +27,12 @@ import android.view.InputDevice;
  * once, a press or hold within PAUSE_MS repeats as usual, and the remote buttons work again once the pause ends. Off by
  * default (volume_pauses_filter).
  *
+ * With pause_key_filter_apps it also stops filtering while one of those apps is in front. Xiaomi's firmware freezes all
+ * background processes, this one included, for 0.5 s after each key press in the video apps it boosts; the key's UP
+ * then reaches the helper only at the thaw, and Android repeats the key until it does. HomeKeyService's window events
+ * and Home itself (as it opens an app, and as it comes back) say which app is in front; a volume pause ends early
+ * when that changes, as it does at a gamepad event.
+ *
  * Started only with key_filter on too: with it off the services never filter, and this must not turn filtering back on.
  */
 final class GamepadPassthrough extends BroadcastReceiver implements InputManager.InputDeviceListener, Runnable {
@@ -34,6 +43,10 @@ final class GamepadPassthrough extends BroadcastReceiver implements InputManager
     private final Config config;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    /** pause_key_filter_apps: the running instances (one per key helper) and the package in front; main thread only. */
+    private static final List<GamepadPassthrough> live = new ArrayList<>();
+    private static String front = "";
+
     private GamepadPassthrough(AccessibilityService service, Config config) {
         this.service = service;
         this.input = (InputManager) service.getSystemService(Context.INPUT_SERVICE);
@@ -42,7 +55,8 @@ final class GamepadPassthrough extends BroadcastReceiver implements InputManager
 
     /** Null unless a switch that needs it is on, and key_filter: with that off the services never filter keys. */
     static GamepadPassthrough start(AccessibilityService service, Config config) {
-        if (!config.keyFilter || !(config.gamepadPassthrough || config.volumePausesFilter)) return null;
+        if (!config.keyFilter || !(config.gamepadPassthrough || config.volumePausesFilter
+                || !config.pauseKeyFilterApps.isEmpty())) return null;
         GamepadPassthrough g = new GamepadPassthrough(service, config);
         // Only for gamepads: a device event ends a volume pause early.
         if (config.gamepadPassthrough) g.input.registerInputDeviceListener(g, null);
@@ -50,11 +64,13 @@ final class GamepadPassthrough extends BroadcastReceiver implements InputManager
             // A protected system broadcast, so Android 14 needs no exported flag.
             service.registerReceiver(g, new IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
         }
+        live.add(g);
         g.run();
         return g;
     }
 
     void stop() {
+        live.remove(this);
         input.unregisterInputDeviceListener(this);
         if (config.volumePausesFilter) service.unregisterReceiver(this);
         handler.removeCallbacks(this);
@@ -86,10 +102,22 @@ final class GamepadPassthrough extends BroadcastReceiver implements InputManager
         return false;
     }
 
-    /** Filtering as the gamepads want it; also a pause's end. */
+    /** pause_key_filter_apps: the activity now in front. A package outside every list changes nothing but the record. */
+    static void frontApp(String pkg) {
+        if (pkg == null || pkg.equals(front)) return;
+        front = pkg;
+        for (GamepadPassthrough g : new ArrayList<>(live)) g.run();
+    }
+
+    /** Filtering as the gamepads and the app in front want it; also a pause's end. */
     @Override
     public void run() {
-        set(!(config.gamepadPassthrough && gamepadConnected()));
+        set(filters(config.gamepadPassthrough && gamepadConnected(), config.pauseKeyFilterApps, front));
+    }
+
+    /** The helpers filter keys unless a gamepad wants them (gamepad_passthrough) or a pause_key_filter_apps app is in front. */
+    static boolean filters(boolean gamepadConnected, List<String> pauseApps, String front) {
+        return !gamepadConnected && !pauseApps.contains(front);
     }
 
     private void set(boolean filter) {

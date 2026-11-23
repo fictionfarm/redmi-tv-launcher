@@ -152,6 +152,19 @@
          set it ("volume_pauses_filter"). -->
     <bool name="volume_pauses_filter">false</bool>
 
+    <!-- With key_filter on, HomeKeyService and InputKeyService stop filtering keys while one of these apps is in
+         front, and filter again once it is not. Xiaomi's firmware freezes every background process for 0.5 s after
+         each key press in the video apps it boosts (dumpsys greezer: GzBoost), this launcher with its key helper
+         included: the key's UP waits for the thaw, Android repeats the key three times meanwhile, and one press
+         moves four steps. Inside these apps Home and the other keys go to Android as without the helper (Home still
+         comes back here), and held-button entries in app_keys, such as Control Center on a held Home, do nothing.
+         On a Redmi A Pro (HyperOS 3) the list is the firmware's rt_pkg_white_list less Tencent Video
+         (com.ktcp.video), which it boosts only at launch: com.hunantv.license, com.gitvdemo.video, com.cibn.tv,
+         com.xiaodianshi.tv.yst, com.ixigua.android.tv.wasu, com.tencent.qqmusictv, com.kwai.tv.yst. Leave empty to
+         omit. A theme can set it ("pause_key_filter_apps"). -->
+    <string-array name="pause_key_filter_apps" translatable="false">
+    </string-array>
+
     <!-- true: Channel Up/Down do nothing while Home is in front. Unhandled, they open the TV's Live TV app (Sony
          BRAVIA, Android 9: com.sony.dtv.tvx), which is a stray press on a set nobody watches broadcast on. Inside any
          other app the keys go on as before, and no key helper is needed. A theme can set it

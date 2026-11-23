@@ -171,6 +171,9 @@ final class Config {
     String uiFont = "";
     /** ui_sounds: Home's own focus and open sounds in place of the system tick (UiSounds). Set after construction. */
     boolean uiSounds;
+    /** pause_key_filter_apps: with keyFilter on, the key helpers stop filtering while one of these apps is in front
+     *  (GamepadPassthrough). Set after construction. */
+    List<String> pauseKeyFilterApps = Collections.emptyList();
     /** The App library pill after the last Home row; false hides it while libraryButton is on (show_library_pill). */
     final boolean showLibraryPill;
     /** With icon_only_buttons, the Wi-Fi pill keeps the network name up to this width in dp (0: icon only). */
@@ -715,6 +718,8 @@ final class Config {
         if (json != null) uiFont = json.optString("ui_font", uiFont).trim();
         boolean uiSounds = res.getBoolean(R.bool.ui_sounds);
         if (json != null) uiSounds = bool(json, "ui_sounds", uiSounds);
+        List<String> pauseKeyFilterApps = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.pause_key_filter_apps)));
+        if (json != null) pauseKeyFilterApps = stringList(json, "pause_key_filter_apps", pauseKeyFilterApps);
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
         // A theme push or reset invalidates choices made on the TV. On first use, remember the
         // current theme without clearing choices from an older launcher version.
@@ -799,6 +804,7 @@ final class Config {
         config.statusPill = statusPill;
         config.uiFont = uiFont;
         config.uiSounds = uiSounds;
+        config.pauseKeyFilterApps = Collections.unmodifiableList(pauseKeyFilterApps);
         return config;
     }
 

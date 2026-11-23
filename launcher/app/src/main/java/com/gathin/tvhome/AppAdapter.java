@@ -609,6 +609,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 zoom = ActivityOptions.makeScaleUpAnimation(from, 0, 0, w, h).toBundle();
             }
             ctx.startActivity(i, zoom);
+            // pause_key_filter_apps: stop filtering now, before the firmware's launch boost can freeze this process
+            // and hold back the window event that would say so.
+            GamepadPassthrough.frontApp(e.pkg);
             if (cinematic) LastOpened.record(ctx, e.pkg);
             if (zoom == null && advancedEffects && !reducedMotion && ctx instanceof Activity) {
                 ((Activity) ctx).overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);

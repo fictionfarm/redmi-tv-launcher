@@ -1190,6 +1190,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         resumed = true;
         if (UiSounds.enabled()) UiSounds.refresh(this);
         resumedHome = this;
+        // pause_key_filter_apps: Home is in front again, so the key helper filters again (Control Center on a held Home).
+        GamepadPassthrough.frontApp(getPackageName());
         hadFocusSinceResume = hasWindowFocus();
         resumedAt = SystemClock.uptimeMillis();
         focusNudgedAt = 0;
