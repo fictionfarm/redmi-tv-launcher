@@ -77,6 +77,9 @@
         android:theme="@style/Theme.TvHome"
         android:allowBackup="false"
         android:localeConfig="@xml/locales_config">
+        <!-- Xiaomi's TV middleware, where it is there: Control Center > Picture reads the picture mode with it
+             (PictureModes). Not required, so the launcher still installs everywhere else. -->
+        <uses-library android:name="mitvmiddlewareimpl" android:required="false" />
 
         <activity
             android:name=".MainActivity"

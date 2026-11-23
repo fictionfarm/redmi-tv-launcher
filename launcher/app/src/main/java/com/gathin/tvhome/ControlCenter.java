@@ -118,7 +118,7 @@ final class ControlCenter {
     private final List<Control> controls = new ArrayList<>();
     /** The button whose list is open, or null. */
     private Control moduleOwner;
-    private Control sound, timer;
+    private Control sound, picture, timer;
     private boolean ethernet, closing;
     private Row volumeRow, muteRow;
 
@@ -185,6 +185,10 @@ final class ControlCenter {
         controls.add(new Control("inputs", R.string.cc_inputs, R.drawable.ic_input));
         sound = new Control("sound", R.string.cc_sound, muted() ? R.drawable.ic_speaker_off : R.drawable.ic_speaker);
         controls.add(sound);
+        if (PictureModes.available(ctx)) {
+            picture = new Control("picture", R.string.cc_picture, R.drawable.ic_picture_mode);
+            controls.add(picture);
+        }
         controls.add(new Control("network", ethernet ? R.string.cc_ethernet : R.string.cc_wifi,
                 ethernet ? R.drawable.ic_ethernet : R.drawable.ic_wifi));
         controls.add(new Control("saver", R.string.cc_saver, R.drawable.ic_screensaver));
@@ -280,6 +284,10 @@ final class ControlCenter {
             }
             case "sound":
                 return muted() ? ctx.getString(R.string.cc_muted) : ctx.getString(R.string.cc_volume_level, volume());
+            case "picture": {
+                int mode = PictureModes.current();
+                return mode >= 0 ? PictureModes.name(ctx, mode) : "";
+            }
             case "network":
                 return networkLabel;
             case "saver": {
@@ -304,6 +312,7 @@ final class ControlCenter {
         switch (c.key) {
             case "inputs":
             case "sound":
+            case "picture":
             case "timer":
                 toggleModule(c);
                 break;
@@ -352,6 +361,9 @@ final class ControlCenter {
                 break;
             case "sound":
                 first = fillSound();
+                break;
+            case "picture":
+                first = fillPicture();
                 break;
             default:
                 first = fillTimer();
@@ -680,26 +692,79 @@ final class ControlCenter {
                         closeModule(true);
                         showCaption(timer);
                     });
-            module.removeView(r.view);
-            r.base = CELL_BG;
-            r.bg.setColor(CELL_BG);
-            if (i % 2 == 0) {
-                pair = new LinearLayout(ctx);
-                pair.setOrientation(LinearLayout.HORIZONTAL);
-                pair.setClipChildren(false);
-                pair.setClipToPadding(false);
-                LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (i > 0) pp.topMargin = dp(8);
-                module.addView(pair, pp);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i % 2 == 1) lp.setMarginStart(dp(8));
-            pair.addView(r.view, lp);
+            pair = placeCell(r, i, 2, pair);
             if (first == null) first = r.view;
             if (minutes == chosen) focus = r.view;
         }
         return focus != null ? focus : first;
+    }
+
+    /**
+     * Moves a row just made into a grid of cells, {@code columns} across: the Sleep Timer's and Picture's options, a
+     * plain list of which would run off the bottom of the screen. Returns the grid row the cell went into.
+     */
+    private LinearLayout placeCell(Row r, int index, int columns, LinearLayout line) {
+        module.removeView(r.view);
+        r.base = CELL_BG;
+        r.bg.setColor(CELL_BG);
+        if (index % columns == 0) {
+            line = new LinearLayout(ctx);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setClipChildren(false);
+            line.setClipToPadding(false);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (index > 0) pp.topMargin = dp(8);
+            module.addView(line, pp);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (index % columns != 0) lp.setMarginStart(dp(8));
+        line.addView(r.view, lp);
+        return line;
+    }
+
+    // Picture: the TV's picture modes for what is on screen, and Xiaomi's full picture menu (PictureModes).
+
+    private View fillPicture() {
+        int current = PictureModes.current();
+        final int[] modes = PictureModes.offered();
+        final Row[] cells = new Row[modes.length];
+        // the modes and "More Settings" as cells: three rows of two fit under the buttons, more go three across
+        int columns = modes.length + 1 > 6 ? 3 : 2;
+        View first = null, focus = null;
+        LinearLayout line = null;
+        for (int i = 0; i < modes.length; i++) {
+            final int mode = modes[i];
+            Row r = makeRow(0, PictureModes.name(ctx, mode), "", mode == current, () -> pickPicture(mode, modes, cells));
+            cells[i] = r;
+            line = placeCell(r, i, columns, line);
+            if (first == null) first = r.view;
+            if (mode == current) focus = r.view;
+        }
+        Row more = makeRow(R.drawable.ic_settings, ctx.getString(R.string.cc_picture_more), "", false, () -> {
+            finishNow();
+            try {
+                PictureModes.openMenu(ctx);
+            } catch (RuntimeException refused) {
+                Toast.makeText(ctx, R.string.not_available, Toast.LENGTH_SHORT).show();
+            }
+        });
+        placeCell(more, modes.length, columns, line);
+        return focus != null ? focus : first;
+    }
+
+    /** Switches the mode and stays open, so the next mode can be tried on the same picture. */
+    private void pickPicture(int mode, int[] modes, Row[] cells) {
+        try {
+            PictureModes.set(ctx, mode);
+        } catch (RuntimeException refused) {
+            Toast.makeText(ctx, R.string.not_available, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (int i = 0; i < modes.length; i++) cells[i].check.setVisibility(modes[i] == mode ? View.VISIBLE : View.GONE);
+        // the switch lands a moment later, in Xiaomi's settings app: name the mode picked rather than read it back
+        status.setText(PictureModes.name(ctx, mode));
+        status.setVisibility(View.VISIBLE);
     }
 
     private String duration(int minutes) {
