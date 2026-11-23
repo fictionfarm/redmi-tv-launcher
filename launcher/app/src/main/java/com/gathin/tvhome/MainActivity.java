@@ -104,6 +104,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private static final int LAUNCHER_SETTINGS_REQUEST = 42;
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
     static final String ACTION_LAUNCHER_SETTINGS = "com.gathin.tvhome.action.LAUNCHER_SETTINGS";
+    /** Sent by ControlCenterActivity: open the Settings center from here, so its input switch and changes land on Home. */
+    static final String ACTION_SETTINGS_CENTER = "com.gathin.tvhome.action.SETTINGS_CENTER";
+    /** Sent by ControlCenterActivity for an input it cannot open itself: switch to EXTRA_INPUT_ID through openInput. */
+    static final String ACTION_OPEN_INPUT = "com.gathin.tvhome.action.OPEN_INPUT";
+    static final String EXTRA_INPUT_ID = "com.gathin.tvhome.extra.INPUT_ID";
     /** Sent by the "library" action word of app_keys: open the App library over Home (needs app_library). */
     static final String ACTION_APP_LIBRARY = "com.gathin.tvhome.action.APP_LIBRARY";
     /** The system input switcher, forwarded here by InputsRequestActivity while handle_view_inputs is on. */
@@ -1049,6 +1054,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private boolean openLauncherSettingsIfAsked(Intent intent) {
+        if (intent != null && ACTION_SETTINGS_CENTER.equals(intent.getAction())) {
+            setIntent(new Intent(Intent.ACTION_MAIN));
+            startActivityForResult(new Intent(this, SettingsCenterActivity.class), LAUNCHER_SETTINGS_REQUEST);
+            return true;
+        }
+        if (intent != null && ACTION_OPEN_INPUT.equals(intent.getAction())) {
+            String input = intent.getStringExtra(EXTRA_INPUT_ID);
+            setIntent(new Intent(Intent.ACTION_MAIN));
+            if (input != null) openInput(input);
+            return true;
+        }
         if (intent == null || !ACTION_LAUNCHER_SETTINGS.equals(intent.getAction())) return false;
         setIntent(new Intent(Intent.ACTION_MAIN));
         startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);

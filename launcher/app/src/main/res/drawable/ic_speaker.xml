@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Control Center > Sound: a speaker with two waves. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M3.5,9.2h3.4l4.5,-4.1c0.4,-0.4 1.1,-0.1 1.1,0.5v12.8c0,0.6 -0.7,0.9 -1.1,0.5l-4.5,-4.1H3.5c-0.6,0 -1,-0.4 -1,-1V10.2c0,-0.6 0.4,-1 1,-1z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M15.4,9.1a4.1,4.1 0,0 1,0 5.8" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M18.2,6.3a8.1,8.1 0,0 1,0 11.4" />
+</vector>

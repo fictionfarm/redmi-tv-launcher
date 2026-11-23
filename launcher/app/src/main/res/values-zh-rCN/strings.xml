@@ -258,4 +258,33 @@
     <string name="center_about_launcher">桌面版本</string>
     <string name="center_about_more">更多信息</string>
     <string name="center_desc_about_more">打开电视系统的「关于」页面。</string>
+
+    <!-- 控制中心（长按 Home） -->
+    <string name="cc_inputs">输入源</string>
+    <string name="cc_inputs_connected">%1$s 已连接</string>
+    <string name="cc_inputs_none">没有已连接的设备</string>
+    <string name="cc_connected">已连接</string>
+    <string name="cc_sound">声音</string>
+    <string name="cc_volume">音量</string>
+    <string name="cc_volume_level">音量 %1$d</string>
+    <string name="cc_muted">已静音</string>
+    <string name="cc_mute">静音</string>
+    <string name="cc_sound_settings">声音设置</string>
+    <string name="cc_wifi">无线网络</string>
+    <string name="cc_ethernet">有线网络</string>
+    <string name="cc_network_connected">已连接</string>
+    <string name="cc_network_no_internet">无法上网</string>
+    <string name="cc_network_offline">未联网</string>
+    <string name="cc_saver">屏保</string>
+    <string name="cc_saver_now">立即开始 · %1$s</string>
+    <string name="cc_sleep">待机</string>
+    <string name="cc_sleep_status">让电视进入待机</string>
+    <string name="cc_timer">睡眠定时</string>
+    <string name="cc_timer_off">关闭</string>
+    <string name="cc_timer_left">还剩 %1$d 分钟</string>
+    <string name="cc_minutes">%1$d 分钟</string>
+    <string name="cc_hour_one">1 小时</string>
+    <string name="cc_hours">%1$s 小时</string>
+    <string name="cc_settings">设置</string>
+    <string name="cc_settings_status">桌面设置</string>
 </resources>

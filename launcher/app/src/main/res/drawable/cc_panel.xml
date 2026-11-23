@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Control Center's panel: Home's dark glass, rounder, and lit faintly along the top edge. The firmware has no
+     blur behind windows, so the glass is a near-opaque gradient instead. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#FB2D2D32" android:endColor="#FC151517" />
+            <stroke android:width="1dp" android:color="#2EFFFFFF" />
+            <corners android:radius="30dp" />
+        </shape>
+    </item>
+</layer-list>

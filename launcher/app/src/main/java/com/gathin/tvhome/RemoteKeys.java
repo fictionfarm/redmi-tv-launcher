@@ -358,6 +358,7 @@ final class RemoteKeys {
         switch (target) {
             case "back": case "home": case "recents": case "mute": case "sleep":
             case "screensaver": case "settings": case "wifi": case "library": case "ignore":
+            case "control_center":
                 return true;
             default:
                 return false;
@@ -394,6 +395,16 @@ final class RemoteKeys {
             case "settings":
                 start(ctx, SystemSettings.intent(ctx, Settings.ACTION_SETTINGS));
                 break;
+            case "control_center": {
+                // Apple TV's Control Center over whatever is on screen; "hold:KEYCODE_HOME:control_center" puts it on
+                // a held Home, as there, with "KEYCODE_HOME:home" keeping a short press as it was. In a key helper's
+                // overlay when one is bound (it leaves an HDMI input playing), as an activity otherwise.
+                AccessibilityService helper = ctx instanceof AccessibilityService ? (AccessibilityService) ctx
+                        : HomeKeyService.running != null ? HomeKeyService.running : InputKeyService.running;
+                if (helper != null) ControlCenterOverlay.toggle(helper);
+                else startControlCenterActivity(ctx);
+                break;
+            }
             case "wifi":
                 start(ctx, SystemSettings.intent(ctx, Settings.ACTION_WIFI_SETTINGS));
                 break;
@@ -405,6 +416,10 @@ final class RemoteKeys {
                 break;   // "ignore", or "sleep" below Android 9: consumed, nothing to do
         }
         return true;
+    }
+
+    static void startControlCenterActivity(Context ctx) {
+        start(ctx, new Intent(ctx, ControlCenterActivity.class));
     }
 
     private static void start(Context ctx, Intent intent) {

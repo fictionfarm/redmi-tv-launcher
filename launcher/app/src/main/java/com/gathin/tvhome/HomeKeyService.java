@@ -92,11 +92,34 @@ public class HomeKeyService extends AccessibilityService {
     private boolean steppingOut;
     /** The bound helper, so the opt-in broadcast can arm it without waiting for a new connection. */
     static HomeKeyService running;
+    /** Cancels Control Center's sleep timer at screen off (SleepTimer). */
+    private BroadcastReceiver sleepTimerOff;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         running = this;
+        // Control Center's sleep timer ends when the screen goes off, so a TV switched off by hand and on again later
+        // is not put to sleep by a timer set before; an open Control Center goes too.
+        if (sleepTimerOff == null) {
+            sleepTimerOff = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    ControlCenterOverlay.hideNow();
+                    try {
+                        SleepTimer.cancel(context);
+                    } catch (IllegalStateException lockedStorage) {
+                        // before the first unlock: no timer can have been set yet
+                    }
+                }
+            };
+            registerReceiver(sleepTimerOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        }
+        try {
+            SleepTimer.rearm(this);
+        } catch (IllegalStateException lockedStorage) {
+            // bound at boot before the unlock: a timer from an earlier boot is void anyway
+        }
         settingsScancodes = getResources().getIntArray(R.array.settings_key_scancodes);
         // The service is directBootAware: Android 11 skips a service that is not while the user is still
         // locked at boot, writes accessibility_enabled=0 and, on TCL G03 firmware, never binds it after the
@@ -141,6 +164,11 @@ public class HomeKeyService extends AccessibilityService {
         RemoteKeys.frontPackage = "";
         RemoteKeys.release(this);
         stopWaitingForUnlock();
+        ControlCenterOverlay.hideNow();
+        if (sleepTimerOff != null) {
+            unregisterReceiver(sleepTimerOff);
+            sleepTimerOff = null;
+        }
         if (screenOnReceiver != null) unregisterReceiver(screenOnReceiver);
         if (standbyExit != null) {
             try {
@@ -265,6 +293,8 @@ public class HomeKeyService extends AccessibilityService {
                 && event.getKeyCode() != KeyEvent.KEYCODE_POWER && event.getKeyCode() != KeyEvent.KEYCODE_WAKEUP) {
             powerOnUntil = 0;
         }
+        // Control Center up: Home closes it and does nothing else.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_HOME && ControlCenterOverlay.homeKey(event)) return true;
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, inFront(appScancodes, frontAppScancodes, event.getScanCode()),
@@ -313,6 +343,7 @@ public class HomeKeyService extends AccessibilityService {
     /** Unbound by Android: the user turned the helper off, so Home doesn't put it back (ServiceRepair). */
     @Override
     public boolean onUnbind(Intent intent) {
+        ControlCenterOverlay.hideNow();
         RemoteKeys.release(this);
         if (repairRecord && !steppingOut) ServiceRepair.disconnected(this, getClass());
         return super.onUnbind(intent);
