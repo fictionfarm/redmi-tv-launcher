@@ -53,6 +53,7 @@ public final class LauncherSettingsActivity extends Activity {
         setContentView(R.layout.activity_launcher_settings);
         choices = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
         Config config = Config.load(this);
+        if (config.tvosFocus) whiten(findViewById(android.R.id.content));
         View reorderChoice = findViewById(R.id.reorderChoice);
         reorderChoice.setVisibility(config.launcherSettingsButton ? View.VISIBLE : View.GONE);
         reorderChoice.setOnClickListener(v -> {
@@ -333,6 +334,22 @@ public final class LauncherSettingsActivity extends Activity {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(this, R.string.not_available, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The text over settings_choice_white: Control Center's and the settings center's dark text when focused. */
+    private static final android.content.res.ColorStateList WHITE_FOCUS_TEXT = new android.content.res.ColorStateList(
+            new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF16161A, 0xFFFFFFFF});
+
+    /** focus_style tvos: every row and choice here focuses white under dark text, as on Home, not green. */
+    private void whiten(View v) {
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) whiten(g.getChildAt(i));
+        } else if (v instanceof android.widget.TextView && v.isFocusable()
+                && v.getBackground() instanceof android.graphics.drawable.StateListDrawable) {
+            v.setBackgroundResource(R.drawable.settings_choice_white);
+            ((android.widget.TextView) v).setTextColor(WHITE_FOCUS_TEXT);
         }
     }
 }

@@ -40,6 +40,10 @@ final class Config {
     static final String FILE_NAME = "config.json";
     static final String WALLPAPER_NAME = "wallpaper.jpg";
     static final String SETTINGS_NAME = "launcher_settings";
+    /** On-TV choices from SettingsHubActivity's comparisons: glass material, glass edge and the focus style. */
+    static final String GLASS_MATERIAL_KEY = "glass_material", GLASS_EDGE_KEY = "glass_edge", FOCUS_STYLE_KEY = "focus_style";
+    /** On-TV switches from SettingsHubActivity for the weather card and the status line (weather, home_status). */
+    static final String WEATHER_KEY = "weather_on", HOME_STATUS_KEY = "home_status_on";
     static final String ROWS_BELOW_DOCK_KEY = "rows_below_dock";
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
@@ -171,9 +175,45 @@ final class Config {
     String uiFont = "";
     /** ui_sounds: Home's own focus and open sounds in place of the system tick (UiSounds). Set after construction. */
     boolean uiSounds;
+    /** photo_home: Home as a photograph. The cinematic shelf's scrim takes the photo profile (a light shade at the top,
+     *  the dark only under the dock), the picture's name sits at the top left level with the status pill, a rotation
+     *  crossfades, and grid_blur is a real blur. Set after construction. */
+    boolean photoHome;
+    /** liquid_glass: the status pill, Control Center, the settings panels and the library in a glass that bends the
+     *  wallpaper behind its edges (LiquidGlass, Android 13 and later), a tinted glass with the same rim elsewhere. Set
+     *  after construction. */
+    boolean liquidGlass;
+    /** real_time_motion: the launcher's animations run at their own speed when the TV's animator scale is set lower
+     *  (Motion.realTime); a scale of 0 still turns them off. Set after construction. */
+    boolean realTimeMotion;
+    /** focus_style tvos: lift, calmer. The tile rises less and springs there, with a lit rim instead of the sweep and
+     *  tilt, and the other tiles dim slightly. Set after construction, with liftFocus. */
+    boolean tvosFocus;
     /** pause_key_filter_apps: with keyFilter on, the key helpers stop filtering while one of these apps is in front
      *  (GamepadPassthrough). Set after construction. */
     List<String> pauseKeyFilterApps = Collections.emptyList();
+    /** home_all_apps: every app with a TV or phone launcher entry is on Home (hidden_apps aside), whatever the library
+     *  added or took off, and the App library has no way in. Set after construction. */
+    boolean homeAllApps;
+    /** dock_names false: no name under the focused dock tile, which the shelf's big title already names. */
+    boolean dockNames = true;
+    /** home_status: the network and the connected HDMI device under the status pill (HomeStatus). */
+    boolean homeStatus;
+    /** home_status_fields: which parts that line shows, in order (HomeStatus). */
+    List<String> homeStatusFields = Collections.emptyList();
+    /** weather: today's weather and air at the TV's place under the status pill (Weather, WeatherCard). */
+    boolean weather;
+    /** weather_place: "latitude,longitude,name" in place of the TV's own location setting; "" uses the TV's. */
+    String weatherPlace = "";
+    /** weather_position: "left" (under the status line), "top_right" (one card with the status pill) or "right". */
+    String weatherPosition = "left";
+    /** settings_hub: Settings as a category column and cards (SettingsHubActivity) in place of the list. */
+    boolean settingsHub;
+    /** glass_material and glass_edge (LiquidGlass.style); an on-TV choice wins over the theme. */
+    String glassMaterial = "standard";
+    String glassEdge = "standard";
+    /** The focus style in effect: "tvos", "lift" or "glass" (focus_style, or the on-TV choice). */
+    String focusStyle = "glass";
     /** The App library pill after the last Home row; false hides it while libraryButton is on (show_library_pill). */
     final boolean showLibraryPill;
     /** With icon_only_buttons, the Wi-Fi pill keeps the network name up to this width in dp (0: icon only). */
@@ -718,6 +758,12 @@ final class Config {
         if (json != null) uiFont = json.optString("ui_font", uiFont).trim();
         boolean uiSounds = res.getBoolean(R.bool.ui_sounds);
         if (json != null) uiSounds = bool(json, "ui_sounds", uiSounds);
+        boolean photoHome = res.getBoolean(R.bool.photo_home);
+        if (json != null) photoHome = bool(json, "photo_home", photoHome);
+        boolean liquidGlass = res.getBoolean(R.bool.liquid_glass);
+        if (json != null) liquidGlass = bool(json, "liquid_glass", liquidGlass);
+        boolean realTimeMotion = res.getBoolean(R.bool.real_time_motion);
+        if (json != null) realTimeMotion = bool(json, "real_time_motion", realTimeMotion);
         List<String> pauseKeyFilterApps = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.pause_key_filter_apps)));
         if (json != null) pauseKeyFilterApps = stringList(json, "pause_key_filter_apps", pauseKeyFilterApps);
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
@@ -725,7 +771,7 @@ final class Config {
         // current theme without clearing choices from an older launcher version.
         SharedPreferences choices = ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE);
         // Unmounted storage looks like a theme reset; compare only once the file is readable.
-        if (mounted) syncThemeChoices(choices, dir, file);
+        if (mounted) syncThemeChoices(choices, dir, file, json);
         int chosenColumns = choices.getInt("columns", columns);
         if (chosenColumns >= 4 && chosenColumns <= 7) columns = chosenColumns;
         int chosenRows = choices.getInt(ROWS_BELOW_DOCK_KEY, rowsBelow);
@@ -775,6 +821,33 @@ final class Config {
         if (json != null) settingsCenter = bool(json, "settings_center", settingsCenter);
         String focusStyle = res.getString(R.string.focus_style);
         if (json != null) focusStyle = string(json, "focus_style", focusStyle);
+        // An on-TV choice (SettingsHubActivity's motion comparison) wins over the theme.
+        String chosenFocus = choices.getString(FOCUS_STYLE_KEY, null);
+        if ("tvos".equals(chosenFocus) || "lift".equals(chosenFocus) || "glass".equals(chosenFocus)) focusStyle = chosenFocus;
+        boolean homeAllApps = res.getBoolean(R.bool.home_all_apps);
+        if (json != null) homeAllApps = bool(json, "home_all_apps", homeAllApps);
+        boolean dockNames = res.getBoolean(R.bool.dock_names);
+        if (json != null) dockNames = bool(json, "dock_names", dockNames);
+        boolean homeStatus = res.getBoolean(R.bool.home_status);
+        if (json != null) homeStatus = bool(json, "home_status", homeStatus);
+        homeStatus = choices.getBoolean(HOME_STATUS_KEY, homeStatus);
+        List<String> homeStatusFields = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.home_status_fields)));
+        if (json != null) homeStatusFields = stringList(json, "home_status_fields", homeStatusFields);
+        boolean weather = res.getBoolean(R.bool.weather);
+        if (json != null) weather = bool(json, "weather", weather);
+        weather = choices.getBoolean(WEATHER_KEY, weather);
+        String weatherPlace = res.getString(R.string.weather_place).trim();
+        if (json != null) weatherPlace = string(json, "weather_place", weatherPlace).trim();
+        String weatherPosition = res.getString(R.string.weather_position).trim();
+        if (json != null) weatherPosition = string(json, "weather_position", weatherPosition).trim();
+        boolean settingsHub = res.getBoolean(R.bool.settings_hub);
+        if (json != null) settingsHub = bool(json, "settings_hub", settingsHub);
+        String glassMaterial = res.getString(R.string.glass_material);
+        if (json != null) glassMaterial = string(json, "glass_material", glassMaterial);
+        glassMaterial = choices.getString(GLASS_MATERIAL_KEY, glassMaterial);
+        String glassEdge = res.getString(R.string.glass_edge);
+        if (json != null) glassEdge = string(json, "glass_edge", glassEdge);
+        glassEdge = choices.getString(GLASS_EDGE_KEY, glassEdge);
         boolean launchZoom = res.getBoolean(R.bool.launch_zoom);
         if (json != null) launchZoom = bool(json, "launch_zoom", launchZoom);
         Config config = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
@@ -795,7 +868,8 @@ final class Config {
                 settingsKeyClearTask);
         config.appearanceButton = appearanceButton;
         config.settingsCenter = settingsCenter;
-        config.liftFocus = "lift".equals(focusStyle);
+        config.tvosFocus = "tvos".equals(focusStyle);
+        config.liftFocus = "lift".equals(focusStyle) || config.tvosFocus;
         config.launchZoom = launchZoom;
         config.showHeader = showHeader;
         config.gridBlur = gridBlur;
@@ -804,7 +878,23 @@ final class Config {
         config.statusPill = statusPill;
         config.uiFont = uiFont;
         config.uiSounds = uiSounds;
+        config.photoHome = photoHome;
+        config.liquidGlass = liquidGlass;
+        config.realTimeMotion = realTimeMotion;
         config.pauseKeyFilterApps = Collections.unmodifiableList(pauseKeyFilterApps);
+        config.homeAllApps = homeAllApps;
+        config.dockNames = dockNames;
+        config.homeStatus = homeStatus;
+        config.homeStatusFields = Collections.unmodifiableList(homeStatusFields);
+        config.weather = weather;
+        config.weatherPlace = weatherPlace;
+        config.weatherPosition = weatherPosition;
+        config.settingsHub = settingsHub;
+        config.glassMaterial = glassMaterial;
+        config.glassEdge = glassEdge;
+        config.focusStyle = config.tvosFocus ? "tvos" : config.liftFocus ? "lift" : "glass";
+        // Every glass draws with the look chosen here (Home, Control Center and Settings all load this).
+        LiquidGlass.style(glassMaterial, glassEdge);
         return config;
     }
 
@@ -838,11 +928,28 @@ final class Config {
         return races;
     }
 
-    private static void syncThemeChoices(SharedPreferences choices, File dir, File config) {
+    /**
+     * Each choice made on the TV and the theme keys it stands in for. The screensaver kind has none: no theme sets it,
+     * so only a reset clears it. The wallpaper pick goes with the wallpapers' keys.
+     */
+    private static final String[][] CHOICE_THEME_KEYS = {
+            {"columns", "columns"}, {"animations", "animations"}, {"advanced_effects", "advanced_effects"},
+            {ROWS_BELOW_DOCK_KEY, "rows_below_dock"},
+            {WALLPAPER_CHOICE_KEY, "wallpaper", "wallpaper_rotation_minutes", "wallpaper_order"},
+            {DOCK_OPACITY_KEY, "dock_opacity"}, {CLOCK_FORMAT_KEY, CLOCK_FORMAT_KEY},
+            {IDLE_CLOCK_KEY, "home_idle_clock_minutes"}, {SCREENSAVER_KEY},
+            {GLASS_MATERIAL_KEY, "glass_material"}, {GLASS_EDGE_KEY, "glass_edge"}, {FOCUS_STYLE_KEY, "focus_style"},
+            {WEATHER_KEY, "weather"}, {HOME_STATUS_KEY, "home_status"},
+    };
+    /** The theme's values behind the choices, as they were when the theme was last seen. */
+    private static final String THEME_VALUES_KEY = "theme_choice_values";
+
+    private static void syncThemeChoices(SharedPreferences choices, File dir, File config, JSONObject json) {
         File revision = dir == null ? null : new File(dir, THEME_REVISION_NAME);
         String token = revisionToken(revision);
         String signature = fileStamp(config) + ":" + token;
         String seen = choices.getString(THEME_SIGNATURE_KEY, null);
+        JSONObject values = themeValues(json);
         if (seen == null) {
             // Existing preferences survive an app upgrade, unless the first launch follows an
             // explicit theme push or reset by the updated tools.
@@ -850,13 +957,47 @@ final class Config {
             if (!"absent".equals(token)) editor.remove("columns").remove("animations")
                     .remove("advanced_effects").remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY)
                     .remove(DOCK_OPACITY_KEY).remove(CLOCK_FORMAT_KEY).remove(IDLE_CLOCK_KEY).remove(SCREENSAVER_KEY);
-            editor.putString(THEME_SIGNATURE_KEY, signature).commit();
+            editor.putString(THEME_SIGNATURE_KEY, signature).putString(THEME_VALUES_KEY, values.toString()).commit();
         } else if (!seen.equals(signature)) {
-            choices.edit().remove("columns").remove("animations").remove("advanced_effects")
-                    .remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY).remove(DOCK_OPACITY_KEY)
-                    .remove(CLOCK_FORMAT_KEY).remove(IDLE_CLOCK_KEY).remove(SCREENSAVER_KEY)
-                    .putString(THEME_SIGNATURE_KEY, signature).commit();
+            // A pushed theme clears a choice only where it changes what the choice stands in for: a theme that
+            // only moves a label leaves the glass, the focus and the columns picked on the TV as they are. A reset
+            // (no theme) changes every value, so it still clears them all, as it did before the values were kept.
+            JSONObject before = null;
+            try {
+                String raw = choices.getString(THEME_VALUES_KEY, null);
+                if (raw != null) before = new JSONObject(raw);
+            } catch (JSONException ignored) {
+                // unreadable: treat every value as changed
+            }
+            SharedPreferences.Editor editor = choices.edit();
+            for (String[] keys : CHOICE_THEME_KEYS) {
+                boolean same = before != null && before.has(keys[0])
+                        && before.optString(keys[0]).equals(values.optString(keys[0]));
+                if (!same || json == null) editor.remove(keys[0]);
+            }
+            editor.putString(THEME_SIGNATURE_KEY, signature).putString(THEME_VALUES_KEY, values.toString()).commit();
+        } else if (!choices.contains(THEME_VALUES_KEY)) {
+            // First run of a launcher that keeps the values: remember this theme's, for its next push.
+            choices.edit().putString(THEME_VALUES_KEY, values.toString()).commit();
         }
+    }
+
+    /** The theme's own value for each choice ("" where the theme leaves it out), keyed by the choice. */
+    static JSONObject themeValues(JSONObject json) {
+        JSONObject out = new JSONObject();
+        for (String[] keys : CHOICE_THEME_KEYS) {
+            StringBuilder v = new StringBuilder();
+            for (int i = 1; i < keys.length; i++) {
+                Object o = json == null ? null : json.opt(keys[i]);
+                v.append(o == null ? "" : String.valueOf(o)).append('|');
+            }
+            try {
+                out.put(keys[0], v.toString());
+            } catch (JSONException ignored) {
+                // a string value under a constant key cannot fail
+            }
+        }
+        return out;
     }
 
     /** The dock band opacity chosen in Launcher settings, or the theme's when none (or an out-of-range one) is saved. */

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A vector tile for 电视设置 / Android TV settings (app_banners): sharp at any size, unlike the app's own small icon. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="320dp" android:height="180dp">
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#FF5F7FA6" android:endColor="#FF324C6C" />
+        </shape>
+    </item>
+    <item android:width="320dp" android:height="180dp">
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#1FFFFFFF" android:centerColor="#00FFFFFF"
+                android:endColor="#00000000" android:centerY="0.55" />
+        </shape>
+    </item>
+    <item android:width="84dp" android:height="84dp" android:gravity="center"
+        android:drawable="@drawable/glyph_tvsettings" />
+</layer-list>

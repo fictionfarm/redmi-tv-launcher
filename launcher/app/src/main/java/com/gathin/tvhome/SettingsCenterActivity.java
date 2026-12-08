@@ -154,8 +154,10 @@ public final class SettingsCenterActivity extends Activity {
         descBody = findViewById(R.id.descBody);
         scroll = findViewById(R.id.scroll);
 
+        // photo_home: the picture behind is blurred (setBackdrop), so a lighter shade keeps the text readable on it.
         findViewById(R.id.scrim).setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xCC000000, 0xB8000000, 0xD9000000}));
+                config.photoHome ? new int[]{0xB3000000, 0x8C000000, 0xA6000000}
+                        : new int[]{0xCC000000, 0xB8000000, 0xD9000000}));
         previewCard.setBackground(solid(0xFF1C1F26, 18));
         rounded(previewCard, 18);
         glyphCard.setBackground(solid(0x14FFFFFF, 18));   // its symbol sits well inside: no outline clip needed
@@ -529,7 +531,7 @@ public final class SettingsCenterActivity extends Activity {
     }
 
     /** A port as Inputs lists it: the device on it takes its row, as in Home's Inputs menu. */
-    private static final class Port {
+    static final class Port {
         String id, label, systemName, switchId;
         boolean hdmi;
         int state = -1;
@@ -763,8 +765,13 @@ public final class SettingsCenterActivity extends Activity {
 
     /** The passthrough ports Home's Inputs menu can list, HDMI first; read the same way as MainActivity.showInputs. */
     private List<Port> ports() {
+        return ports(this, config);
+    }
+
+    /** The same list for another screen (SettingsHubActivity's Inputs). */
+    static List<Port> ports(Context ctx, Config config) {
         List<Port> out = new ArrayList<>();
-        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+        TvInputManager tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE);
         if (tim == null) return out;
         List<TvInputInfo> inputs;
         try {
@@ -774,7 +781,7 @@ public final class SettingsCenterActivity extends Activity {
         }
         // Each label is a call into the package manager: read them once, not on every comparison.
         Map<String, String> labels = new HashMap<>();
-        for (TvInputInfo info : inputs) labels.put(info.getId(), String.valueOf(info.loadLabel(this)));
+        for (TvInputInfo info : inputs) labels.put(info.getId(), String.valueOf(info.loadLabel(ctx)));
         Collections.sort(inputs, (a, b) -> {
             boolean ha = a.getType() == TvInputInfo.TYPE_HDMI, hb = b.getType() == TvInputInfo.TYPE_HDMI;
             if (ha != hb) return ha ? -1 : 1;
@@ -786,7 +793,7 @@ public final class SettingsCenterActivity extends Activity {
         for (TvInputInfo info : inputs) {
             String parent = info.getParentId();
             if (parent == null || !ids.contains(parent) || device.containsKey(parent)) continue;
-            if (!info.isPassthroughInput() || info.isHidden(this)) continue;
+            if (!info.isPassthroughInput() || info.isHidden(ctx)) continue;
             device.put(parent, info);
         }
         // Some TVs report every HDMI port as connected whether or not anything is plugged in (see showInputs).
@@ -799,7 +806,7 @@ public final class SettingsCenterActivity extends Activity {
         }
         boolean bogus = config.inputsCecStateOnly || (hdmiPorts > 1 && hdmiConnected == hdmiPorts);
         for (TvInputInfo info : inputs) {
-            if (!info.isPassthroughInput() || info.isHidden(this)) continue;
+            if (!info.isPassthroughInput() || info.isHidden(ctx)) continue;
             if (Integer.valueOf(-1).equals(InputSources.mapped(config.inputSources, info.getId()))) continue;
             if (info.getParentId() != null && ids.contains(info.getParentId())) continue;
             Port p = new Port();
@@ -810,9 +817,9 @@ public final class SettingsCenterActivity extends Activity {
             if (p.hdmi && !label.toUpperCase(Locale.ROOT).contains("HDMI")) label = "HDMI " + label;
             p.label = label;
             TvInputInfo d = device.get(p.id);
-            CharSequence name = d != null ? InputNames.tidy(d.loadCustomLabel(this)) : null;
-            if (name == null) name = InputNames.tidy(info.loadCustomLabel(this));
-            if ((name == null || name.length() == 0) && d != null) name = d.loadLabel(this);
+            CharSequence name = d != null ? InputNames.tidy(d.loadCustomLabel(ctx)) : null;
+            if (name == null) name = InputNames.tidy(info.loadCustomLabel(ctx));
+            if ((name == null || name.length() == 0) && d != null) name = d.loadLabel(ctx);
             p.systemName = name == null || name.length() == 0 || name.toString().equals(label) ? null : name.toString();
             p.switchId = d != null ? d.getId() : p.id;
             // As in showInputs: no HDMI state when the ports' own is bogus, but a CEC device keeps its own where only that is right.
@@ -822,7 +829,7 @@ public final class SettingsCenterActivity extends Activity {
         return out;
     }
 
-    private static int state(TvInputManager tim, String id) {
+    static int state(TvInputManager tim, String id) {
         try {
             return tim.getInputState(id);
         } catch (RuntimeException e) {
@@ -1225,8 +1232,34 @@ public final class SettingsCenterActivity extends Activity {
             backdrop.setImageDrawable(null);
             return;
         }
+        if (!config.photoHome) {
+            thumb(f, b -> {
+                if (Objects.equals(backdropFile, f)) backdrop.setImageBitmap(b);
+            });
+            return;
+        }
+        // photo_home: the same picture, blurred, as if Home sat behind frosted glass.
+        String key = f.getAbsolutePath() + "#blur";
+        Bitmap cached = thumbs.get(key);
+        if (cached != null) {
+            backdrop.setImageBitmap(cached);
+            return;
+        }
         thumb(f, b -> {
-            if (Objects.equals(backdropFile, f)) backdrop.setImageBitmap(b);
+            if (b == null || !Objects.equals(backdropFile, f)) return;
+            try {
+                decoder.execute(() -> {
+                    Bitmap blurred = b.copy(Bitmap.Config.ARGB_8888, true);
+                    if (blurred != null) Blur.box(blurred, 5, 3);
+                    main.post(() -> {
+                        if (isDestroyed() || blurred == null) return;
+                        thumbs.put(key, blurred);
+                        if (Objects.equals(backdropFile, f)) backdrop.setImageBitmap(blurred);
+                    });
+                });
+            } catch (RuntimeException ignored) {
+                // the page is closing
+            }
         });
     }
 

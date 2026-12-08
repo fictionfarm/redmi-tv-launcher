@@ -163,7 +163,12 @@ final class AppLibraryDialog {
         panel.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(12), dp(8), dp(12), dp(12));
-        panel.setBackgroundResource(R.drawable.glass_panel);
+        // liquid_glass: the library looks through to Home's wallpaper like the other glass.
+        if (activity instanceof MainActivity && ((MainActivity) activity).liquidGlass()) {
+            LiquidGlass.install(panel, 20 * density, true, true);
+        } else {
+            panel.setBackgroundResource(R.drawable.glass_panel);
+        }
         View decor = activity.getWindow().getDecorView();
         catalogWidth = Math.min(dp(800), Math.max(dp(200), decor.getWidth() - dp(64)));
         int width = catalogWidth;

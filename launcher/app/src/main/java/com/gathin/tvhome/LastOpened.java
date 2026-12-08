@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.format.DateUtils;
 
+import java.util.Calendar;
 import java.util.Locale;
 
 /**
@@ -29,7 +30,9 @@ final class LastOpened {
 
     /**
      * "5 minutes ago" within the hour, then the day and the time: "today, 11:40 am", "yesterday, 9:40 pm",
-     * "3 days ago, 9:40 pm", "Oct 12, 9:40 pm". The parts are Android's own wording in the TV's language.
+     * "3 days ago, 9:40 pm", "Oct 12, 9:40 pm" this year, and "Oct 12, 2025" before it. The parts are Android's own
+     * wording in the TV's language; Chinese, Japanese and Korean put a space between them, not a comma
+     * ("昨天 22:39", "11月29日 10:46").
      */
     static String describe(Context ctx, long when) {
         long now = System.currentTimeMillis();
@@ -38,12 +41,26 @@ final class LastOpened {
         if (now - when < DateUtils.HOUR_IN_MILLIS) {
             return DateUtils.getRelativeTimeSpanString(when, now, DateUtils.MINUTE_IN_MILLIS).toString();
         }
+        String language = Locale.getDefault().getLanguage();
+        String between = language.equals("zh") || language.equals("ja") || language.equals("ko") ? " " : ", ";
+        String time = DateUtils.formatDateTime(ctx, when, DateUtils.FORMAT_SHOW_TIME);
+        if (now - when >= DateUtils.WEEK_IN_MILLIS) {
+            // Past a week Android writes the date with its year; this year's go without it, and earlier ones without the
+            // time.
+            Calendar then = Calendar.getInstance(), today = Calendar.getInstance();
+            then.setTimeInMillis(when);
+            today.setTimeInMillis(now);
+            boolean thisYear = then.get(Calendar.YEAR) == today.get(Calendar.YEAR);
+            String date = DateUtils.formatDateTime(ctx, when, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH
+                    | (thisYear ? DateUtils.FORMAT_NO_YEAR : DateUtils.FORMAT_SHOW_YEAR));
+            return thisYear ? date + between + time : date;
+        }
         String day = DateUtils.getRelativeTimeSpanString(when, now, DateUtils.DAY_IN_MILLIS).toString();
         // It follows "Last opened" mid-sentence: "yesterday", not "Yesterday". Month names keep their capital.
-        if (Locale.getDefault().getLanguage().equals("en") && (day.startsWith("Yesterday") || day.startsWith("Today"))) {
+        if (language.equals("en") && (day.startsWith("Yesterday") || day.startsWith("Today"))) {
             day = Character.toLowerCase(day.charAt(0)) + day.substring(1);
         }
-        return day + ", " + DateUtils.formatDateTime(ctx, when, DateUtils.FORMAT_SHOW_TIME);
+        return day + between + time;
     }
 
     private static SharedPreferences prefs(Context ctx) {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings > Appearance > Weather card: a sun behind a cloud, in the outline style of the other symbols. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M8.5,2.6v1.3M2.6,8.5h1.3M4.3,4.3l0.9,0.9M12.7,4.3l-0.9,0.9M5.4,11.3A3.6,3.6 0,1 1,11.9 6.9" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M8.3,20h9.2a3.6,3.6 0,0 0,0.2 -7.2a5.2,5.2 0,0 0,-9.7 -0.9a4.05,4.05 0,0 0,0.3 8.1z" />
+</vector>

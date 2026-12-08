@@ -16,10 +16,13 @@ import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
@@ -36,6 +39,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.dynamicanimation.animation.DynamicAnimation;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
@@ -46,6 +52,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * App tiles. The first {@link MainActivity#COLUMNS} positions are the pinned dock (favourites, fixed order,
@@ -84,6 +92,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         int ambient;
         /** uniform_tiles card fill, top and bottom colour; null until sampled from the icon. */
         int[] backdrop;
+        /** TileArt's copy of the banner for a tile tileArtW by tileArtH px (focused), once made; main thread only. */
+        Drawable tileArt;
+        int tileArtW, tileArtH;
+        boolean tileArtPending;
 
         Entry(String label, ComponentName component, Drawable banner, Drawable icon) {
             this(APP, label, component, banner, icon, null, 0);
@@ -105,6 +117,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** focus_style lift: how far a focused tile grows (tvOS 26's press shots measure about 1.2x), how high it rises
      *  for its shadow, and how far it tilts toward the way focus moved before it settles. */
     static final float LIFT_SCALE = 1.2f, LIFT_Z_DP = 14f, LIFT_TILT = 6f;
+    /** focus_style tvos: the calmer lift. A tenth larger (the row stays a row), lower, and sprung rather than eased. */
+    static final float TVOS_SCALE = 1.1f, TVOS_Z_DP = 12f;
     /** Design size of a tile (dp); tiles shrink from here when the columns don't fit, see tileWidthPx. */
     static final float DESIGN_W_DP = 180f, DESIGN_H_DP = 101f;
 
@@ -221,6 +235,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean animations;
     private final boolean advancedEffects;
     private final boolean showLibrary;
+    /** home_all_apps: every launcher entry is a tile, and the library's own additions and removals don't count. */
+    private final boolean homeAllApps;
+    /** dock_names false: the dock row never shows a name under its focused tile (the shelf's title names it). */
+    private final boolean dockNames;
     /** Packages with a leanback entry at the last reload(): their tiles launch with the leanback category. */
     private Set<String> leanbackPackages = new HashSet<>();
     private final boolean showHomeSettings;
@@ -241,6 +259,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final List<Entry> items = new ArrayList<>();
     /** focus_style lift (needs animations): the tile rises instead of the glass highlight; see Holder. */
     private final boolean lift;
+    /** focus_style tvos (with lift): springs, a lit rim, the other tiles dimmed; see Holder.springLift. */
+    private final boolean tvos;
     /** launch_zoom: an app's window grows out of the tile that opened it. */
     private final boolean launchZoom;
 
@@ -255,7 +275,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.animations = cfg.animations;
         this.advancedEffects = cfg.animations && cfg.advancedEffects;
         this.showHomeSettings = cfg.showHomeSettingsShortcut;
-        this.showLibrary = LibraryApps.showPill(cfg.appLibrary, cfg.libraryButton, cfg.showLibraryPill);
+        this.homeAllApps = cfg.homeAllApps;
+        this.dockNames = cfg.dockNames;
+        this.showLibrary = LibraryApps.showPill(cfg.appLibrary && !cfg.homeAllApps, cfg.libraryButton, cfg.showLibraryPill);
         this.reducedMotion = cfg.reducedMotion;
         this.focusOvershoot = cfg.focusOvershoot;
         this.rowsBelowDock = cfg.rowsBelowDock;
@@ -272,6 +294,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.appBanners = cfg.appBanners;
         this.uniformTiles = cfg.uniformTiles;
         this.lift = cfg.liftFocus && cfg.animations;
+        this.tvos = lift && cfg.tvosFocus;
         this.launchZoom = cfg.launchZoom;
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
@@ -294,7 +317,17 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         Set<String> added = new HashSet<>(LibraryApps.load(ctx));
         added.addAll(libraryPreload);
         Set<String> removed = LibraryApps.loadRemoved(ctx);
-        if (!added.isEmpty()) {
+        if (homeAllApps) {
+            // home_all_apps: a phone app (Settings, a voice assistant) is a tile as much as a TV app is, and only
+            // hidden_apps keeps one off; what the library once added or removed no longer applies.
+            added.clear();
+            removed = Collections.emptySet();
+            Set<String> seen = new HashSet<>(tvPackages);
+            for (ResolveInfo ri : pm.queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                if (ri.activityInfo != null && seen.add(ri.activityInfo.packageName)) found.add(ri);
+            }
+        } else if (!added.isEmpty()) {
             Set<String> seen = new HashSet<>(tvPackages);
             for (ResolveInfo ri : pm.queryIntentActivities(
                     new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
@@ -311,8 +344,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         for (ResolveInfo ri : found) {
             if (ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
-            if (pkg.equals(ctx.getPackageName()) || !ri.activityInfo.exported
-                    || !LibraryApps.visible(tvPackages.contains(pkg), hidden.contains(pkg), added.contains(pkg), removed.contains(pkg))) continue;
+            boolean shown = homeAllApps ? !hidden.contains(pkg)
+                    : LibraryApps.visible(tvPackages.contains(pkg), hidden.contains(pkg), added.contains(pkg), removed.contains(pkg));
+            if (pkg.equals(ctx.getPackageName()) || !ri.activityInfo.exported || !shown) continue;
             ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
             Cards.Card card = cardByPkg.get(pkg);
             if (card != null && !card.component.equals(component)) continue;   // the card stands in for this tile
@@ -325,11 +359,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
             if (!(uniformTiles && card == null)) {
                 banner = bundledBanner(appBanners.get(pkg));
-                if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : loadBanner(pm, ri);
+                if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(loadIcon(pm, ri)) : loadBanner(pm, ri);
             }
             // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
             // banner skips loading and decoding it.
-            Drawable icon = banner == null ? ri.loadIcon(pm) : null;
+            Drawable icon = banner == null ? loadIcon(pm, ri) : null;
             if (card != null) {
                 fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
             } else {
@@ -381,6 +415,23 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return new android.graphics.drawable.BitmapDrawable(ctx.getResources(), bmp);
     }
 
+    /**
+     * The app's icon from its sharpest artwork: the xxxhdpi bucket where the app has one (an icon drawn 120 px tall on
+     * a tile would otherwise be its 96 px xhdpi version scaled up). The system's own loader where that fails.
+     */
+    private Drawable loadIcon(PackageManager pm, ResolveInfo ri) {
+        int id = ri.getIconResource();
+        if (id != 0 && ri.activityInfo != null) {
+            try {
+                Resources resources = pm.getResourcesForApplication(ri.activityInfo.applicationInfo);
+                Drawable icon = resources.getDrawableForDensity(id, DisplayMetrics.DENSITY_XXXHIGH, null);
+                if (icon != null) return icon;
+            } catch (PackageManager.NameNotFoundException | Resources.NotFoundException ignored) {
+            }
+        }
+        return ri.loadIcon(pm);
+    }
+
     /** A banner_* drawable bundled with the launcher, or null for none or a name that is not one. */
     private Drawable bundledBanner(String name) {
         if (name == null || !name.startsWith("banner_")) return null;
@@ -395,9 +446,13 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (id != 0) {
             try {
                 Resources resources = pm.getResourcesForApplication(ri.activityInfo.applicationInfo);
-                // Keep at least xhdpi detail rather than downsampling artwork before the focus zoom.
-                int density = Math.max(DisplayMetrics.DENSITY_XHIGH, ctx.getResources().getDisplayMetrics().densityDpi);
-                banner = resources.getDrawableForDensity(id, density, null);
+                // A bitmap at its own pixels, never stretched from a low density bucket (TileArt).
+                banner = TileArt.decode(resources, id);
+                if (banner == null) {
+                    // A vector or a shape, or Android 8: Android's own loader, keeping at least xhdpi detail.
+                    int density = Math.max(DisplayMetrics.DENSITY_XHIGH, ctx.getResources().getDisplayMetrics().densityDpi);
+                    banner = resources.getDrawableForDensity(id, density, null);
+                }
             } catch (PackageManager.NameNotFoundException | Resources.NotFoundException ignored) {
             }
         }
@@ -488,7 +543,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             View label = v.findViewById(R.id.label);
             label.setPadding(label.getPaddingLeft(), label.getPaddingTop(), label.getPaddingRight(), Math.round(4f * density));
         }
-        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot, lift);
+        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot, lift, tvos);
     }
 
     @Override
@@ -497,6 +552,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (isLibraryAt(position)) return;
         Holder h = (Holder) holder;
         Entry e = items.get(position);
+        h.bound = e;
         if (e.kind == Entry.EMPTY) {
             // A free dock slot keeps its place in the row and the band, but shows nothing and takes no focus.
             h.card.setVisibility(View.INVISIBLE);
@@ -515,15 +571,17 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // In a single row every tile is the dock's kind: the big title above names it.
         boolean dockKind = DockSlots.inDockRow(dockRow, singleRow, position, dockSize);
         // lift: the focused tile's name shows in the dock too, as under every tvOS icon (DockDecoration makes room).
-        h.name.setVisibility(!tileNames ? View.GONE : dockKind && restNameAlpha == 0f && !lift ? View.INVISIBLE : View.VISIBLE);
+        h.name.setVisibility(!tileNames ? View.GONE
+                : dockKind && (!dockNames || restNameAlpha == 0f && !lift) ? View.INVISIBLE : View.VISIBLE);
         h.inDock = dockKind;
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         h.name.setAlpha(focused ? 1f : restNameAlpha);
+        h.cancelSprings();   // a rebind sets the tile where it should be; a running spring would move it on
         h.card.setScaleX(focused && animations ? focusScale() : 1f);
         h.card.setScaleY(focused && animations ? focusScale() : 1f);
         float density = ctx.getResources().getDisplayMetrics().density;
         h.card.setTranslationY(focused && advancedEffects && !dockKind && !lift ? -4f * density : 0f);
-        h.card.setTranslationZ(focused && (advancedEffects || lift) ? (lift ? LIFT_Z_DP : 8f) * density : 0f);
+        h.card.setTranslationZ(focused && (advancedEffects || lift) ? (lift ? h.liftZ() : 8f) * density : 0f);
         h.card.setRotationX(0f);
         h.card.setRotationY(0f);
         h.banner.setScaleX(focused && advancedEffects && !lift ? 1.035f : 1f);
@@ -531,6 +589,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (lift) {
             h.stopSweep();
             h.sheen.setAmount(focused ? 1f : 0f);
+            h.sheen.setDim(tvos && !focused ? 1f : 0f);
             if (focused) h.name.setTranslationY(h.liftedNameY());
         }
         // A fully opaque banner covers the whole card (centerCrop), so the card's own fill under it is drawn for
@@ -542,7 +601,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         if (e.banner != null) {
             h.icon.setImageDrawable(null);
-            h.banner.setImageDrawable(e.banner);
+            h.banner.setImageDrawable(tileBanner(e, h));
             h.banner.setVisibility(View.VISIBLE);
             h.icon.setVisibility(View.GONE);
             h.label.setVisibility(View.GONE);
@@ -735,7 +794,41 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     float focusScale() {
-        return !animations ? 1f : lift ? LIFT_SCALE : advancedEffects ? 1.12f : 1.10f;
+        return !animations ? 1f : lift ? (tvos ? TVOS_SCALE : LIFT_SCALE) : advancedEffects ? 1.12f : 1.10f;
+    }
+
+    /** Makes TileArt's copies, one at a time, off the main thread; started with the first. */
+    private ExecutorService artWorker;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    /**
+     * The banner as the tile shows it: TileArt's sharp copy at the size of the focused tile once it is made (in the
+     * background, the first time a tile shows it), the banner itself until then and where it is not a bitmap. The
+     * holder still showing this entry when the copy is ready takes it at once.
+     */
+    private Drawable tileBanner(Entry e, Holder h) {
+        ViewGroup.LayoutParams lp = h.card.getLayoutParams();
+        if (!(e.banner instanceof BitmapDrawable) || lp == null || lp.width <= 0 || lp.height <= 0) return e.banner;
+        float s = focusScale();
+        int w = Math.round(lp.width * s), ht = Math.round(lp.height * s);
+        if (e.tileArt != null && e.tileArtW == w && e.tileArtH == ht) return e.tileArt;
+        if (!e.tileArtPending) {
+            e.tileArtPending = true;
+            Resources res = ctx.getResources();
+            Drawable from = e.banner;
+            if (artWorker == null) artWorker = Executors.newSingleThreadExecutor();
+            artWorker.execute(() -> {
+                Drawable made = TileArt.sized(res, from, w, ht);
+                main.post(() -> {
+                    e.tileArtPending = false;
+                    e.tileArt = made;
+                    e.tileArtW = w;
+                    e.tileArtH = ht;
+                    if (h.bound == e && h.banner.getDrawable() == from) h.banner.setImageDrawable(made);
+                });
+            });
+        }
+        return e.banner;
     }
 
     /** focus_style lift is on: MainActivity leaves the glass highlight out. */
@@ -979,17 +1072,24 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final boolean overshoot;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
+        /** The entry this holder shows now (TileArt's copy arrives later and goes only to its own entry's holder). */
+        Entry bound;
         /** focus_style lift: the tile rises with its own light (FocusSheen) instead of the glass highlight. */
         final boolean lift;
+        /** focus_style tvos: springs instead of the eased lift, a lit rim instead of the sweep (springLift). */
+        final boolean tvos;
         final FocusSheen sheen;
         private ValueAnimator sweep;
+        private SpringAnimation springX, springY, springZ;
+        /** tvos: the rim light and the unfocused shade, faded together. */
+        private ValueAnimator light;
 
         /** The arrow that last moved focus off a tile, and when: the tile it lands on tilts and sweeps that way. */
         private static int moveKey;
         private static long moveAt;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
-               boolean reducedMotion, float restNameAlpha, boolean overshoot, boolean lift) {
+               boolean reducedMotion, float restNameAlpha, boolean overshoot, boolean lift, boolean tvos) {
             super(v);
             card = v.findViewById(R.id.card);
             cardBackground = card.getBackground();
@@ -1003,10 +1103,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             this.restNameAlpha = restNameAlpha;
             this.overshoot = overshoot;
             this.lift = lift;
-            this.sheen = lift ? new FocusSheen() : null;
+            this.tvos = tvos;
+            final float density = v.getResources().getDisplayMetrics().density;
+            this.sheen = lift ? new FocusSheen(tvos, density) : null;
             if (lift) card.setForeground(sheen);
 
-            final float density = v.getResources().getDisplayMetrics().density;
             card.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline outline) {
@@ -1020,6 +1121,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 if (lift && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
                     // Pressed, the lifted tile sinks a little, as a tvOS icon does under a click; the click itself
                     // still comes from the key's release.
+                    if (tvos) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                            pressTo(view, true, density);
+                        } else if (event.getAction() == KeyEvent.ACTION_UP && view.isFocused()) {
+                            pressTo(view, false, density);
+                        }
+                        return false;
+                    }
                     if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                         view.animate().scaleX(LIFT_SCALE * 0.95f).scaleY(LIFT_SCALE * 0.95f)
                                 .translationZ(LIFT_Z_DP * 0.5f * density).setDuration(90).start();
@@ -1098,6 +1207,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
          * Unfocused: back down, flat, unlit. Rotation, scale and Z are view properties, so the GPU does all of it.
          */
         private void liftTo(View view, boolean focused, float density) {
+            if (tvos) {
+                springLift(view, focused, density);
+                return;
+            }
             stopSweep();
             int key = SystemClock.uptimeMillis() - moveAt < 400 ? moveKey : 0;
             if (focused) {
@@ -1151,7 +1264,85 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         /** Where the name sits under a lifted tile: clear of the part of the tile the zoom adds below it. */
         float liftedNameY() {
             float density = card.getResources().getDisplayMetrics().density;
-            return card.getHeight() * (LIFT_SCALE - 1f) / 2f + 2f * density;
+            return card.getHeight() * (liftScale() - 1f) / 2f + 2f * density;
+        }
+
+        float liftScale() {
+            return tvos ? TVOS_SCALE : LIFT_SCALE;
+        }
+
+        /** How high a lifted tile rises, in dp (its shadow). */
+        float liftZ() {
+            return tvos ? TVOS_Z_DP : LIFT_Z_DP;
+        }
+
+        private SpringAnimation spring(DynamicAnimation.ViewProperty property, float minChange) {
+            SpringAnimation s = new SpringAnimation(card, property);
+            s.setSpring(new SpringForce());
+            s.setMinimumVisibleChange(minChange);
+            return s;
+        }
+
+        /** Springs the tile's scale and height to these, with this spring (or the reduced-motion one). */
+        private void springTo(float scale, float z, float stiffness, float damping) {
+            if (springX == null) {
+                springX = spring(DynamicAnimation.SCALE_X, DynamicAnimation.MIN_VISIBLE_CHANGE_SCALE);
+                springY = spring(DynamicAnimation.SCALE_Y, DynamicAnimation.MIN_VISIBLE_CHANGE_SCALE);
+                springZ = spring(DynamicAnimation.TRANSLATION_Z, DynamicAnimation.MIN_VISIBLE_CHANGE_PIXELS);
+            }
+            for (SpringAnimation s : new SpringAnimation[]{springX, springY, springZ}) {
+                if (reducedMotion) Motion.reduce(s);
+                else s.getSpring().setStiffness(stiffness).setDampingRatio(damping);
+            }
+            springX.animateToFinalPosition(scale);
+            springY.animateToFinalPosition(scale);
+            springZ.animateToFinalPosition(z);
+        }
+
+        void cancelSprings() {
+            if (springX == null) return;
+            springX.cancel();
+            springY.cancel();
+            springZ.cancel();
+            if (light != null) light.cancel();
+        }
+
+        /**
+         * focus_style tvos. Focused: the tile springs a tenth larger and up to its shadow, a little past and back, as a
+         * tvOS icon settles; its rim lights and the shade lifts off it. Unfocused: back down with no bounce, shaded.
+         * Springs run in real time whatever the TV's animator scale, and pick up from wherever an interrupted one was.
+         */
+        private void springLift(View view, boolean focused, float density) {
+            view.setRotationX(0f);
+            view.setRotationY(0f);
+            view.setTranslationY(0f);
+            springTo(focused ? TVOS_SCALE : 1f, focused ? TVOS_Z_DP * density : 0f,
+                    focused ? 380f : 520f, focused ? 0.72f : 1f);
+            fadeLight(focused);
+            name.animate().alpha(focused ? 1f : restNameAlpha)
+                    .translationY(focused ? liftedNameY() : -density * 6f)
+                    .setDuration(240).start();
+        }
+
+        /** tvos: OK down sinks the tile a little, quickly; up springs it back with a small bounce. */
+        private void pressTo(View view, boolean pressed, float density) {
+            if (pressed) springTo(TVOS_SCALE * 0.95f, TVOS_Z_DP * 0.4f * density, 1400f, 1f);
+            else springTo(TVOS_SCALE, TVOS_Z_DP * density, 600f, 0.6f);
+        }
+
+        private void fadeLight(boolean focused) {
+            if (light != null) light.cancel();
+            float fromAmount = sheen.amount(), fromDim = sheen.dim();
+            float toAmount = focused ? 1f : 0f, toDim = focused ? 0f : 1f;
+            light = ValueAnimator.ofFloat(0f, 1f);
+            light.setDuration(reducedMotion ? Motion.REDUCED_MS : focused ? 280 : 220);
+            light.setInterpolator(new DecelerateInterpolator(1.5f));
+            light.addUpdateListener(a -> {
+                float t = a.getAnimatedFraction();
+                sheen.setAmount(fromAmount + (toAmount - fromAmount) * t);
+                sheen.setDim(fromDim + (toDim - fromDim) * t);
+            });
+            light.start();
         }
     }
 }

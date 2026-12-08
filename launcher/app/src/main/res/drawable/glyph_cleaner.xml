@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tile glyph (TV manager: a shield with a bolt), drawn for the launcher's own crisp tiles: 24 grid, 1.55-unit round strokes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="84dp" android:height="84dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.55" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M12,3.2 L19,6 L19,11.3 C19,15.6 16.1,19 12,20.8 C7.9,19 5,15.6 5,11.3 L5,6 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.55" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M13,7.8 L10.2,12.4 L13.6,12.4 L11,16.4" />
+</vector>

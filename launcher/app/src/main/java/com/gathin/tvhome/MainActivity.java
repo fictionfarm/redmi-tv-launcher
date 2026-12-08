@@ -59,6 +59,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
+import android.view.ViewPropertyAnimator;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
@@ -138,6 +139,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String liveTvInputId;
     /** The app library is on (config.xml, app_library): only then can the tile menu take an app off Home. */
     private boolean appLibraryEnabled;
+    /** settings_hub: Settings opens SettingsHubActivity, not the list (settingsScreen). */
+    private boolean settingsHub;
     /** The same opt-in menu is available from either hold-OK or the remote's Menu key. */
     private boolean tileMenuEnabled;
     private String inputAction;
@@ -161,6 +164,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private LinearLayout heroDots;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
     private boolean cinematic;
+    /** photo_home: the cinematic shelf's scrim takes the photo profile (photoScrimDrawable). */
+    private boolean photoHome;
+    /** real_time_motion: Motion.realTime once the window is up, and again on each return to Home. */
+    private boolean realTimeMotion;
+    /** liquid_glass: the App library's panel is glass too (AppLibraryDialog). */
+    private boolean liquidGlass;
+
+    boolean liquidGlass() {
+        return liquidGlass;
+    }
     /** config.xml ambient_glow, overridable by a theme. Off: the glow view is gone and no fade or colour animator
      *  is started for it, so a focus move costs nothing extra on a launcher that runs all day. */
     private boolean ambientGlow;
@@ -204,6 +217,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean rowsHidden;
     /** The Home that is resumed now, for HomeKeyService's check that keys can reach it (main thread only). */
     private static MainActivity resumedHome;
+
+    /** Home is the resumed activity: what an overlay (Control Center) covers is Home and its wallpaper. */
+    static boolean homeInFront() {
+        return resumedHome != null;
+    }
     /** Last time a Home was rebuilt because its window never got focus, so a stuck state cannot loop. */
     private static long focusRecreatedAt;
     /** The window has had focus at some point since onResume. */
@@ -219,8 +237,29 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean advancedEffects;
     private TextView greeting;
     private View clockBlock;
-    /** status_pill: the date and time in the band's glass at the top right, or null. */
+    /**
+     * status_pill: the date and time in the band's glass at the top right, or null. With weather_position top_right
+     * it is one card: the date and time, and the weather card under them (weatherJoined).
+     */
     private View statusPill;
+    /** The date and time: the status pill itself, or the first line of its card. */
+    private View clockRow;
+    /**
+     * home_status and weather: the status bar at the top left, level with the status pill at the top right, and the
+     * weather card under it; and what keeps the bar current.
+     */
+    private LinearLayout glance;
+    private TextView statusLine;
+    /** The status bar's alpha as last asked for: 0 while a grid row is under it (updateStatusBarClear). */
+    private float statusBarTarget = 1f;
+    private WeatherCard weatherCard;
+    /** weather_position top_right or right: the card is on the right, where Control Center's panel opens over it. */
+    private boolean weatherRight;
+    /** weather_position top_right with the status pill: the weather card is the lower part of the pill's card. */
+    private boolean weatherJoined;
+    private HomeStatus.Watcher statusWatcher;
+    private Config glanceConfig;
+    private final Runnable weatherTick = this::refreshWeather;
     /** Where the shelf's bottom edge goes, just above the dock's band; -1 before the dock was first focused. */
     private float heroBottom = -1f;
     /** Another window (Control Center, a dialog) has the remote: the status pill steps aside (updateStatusPill). */
@@ -540,7 +579,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         openOnStartOnWake = OpenOnStart.onWake(cfg.openOnStartChoice, cfg.openOnStartOnWake);
         liveTvAction = cfg.liveTvAction;
         liveTvInputId = cfg.liveTvInputId;
-        appLibraryEnabled = cfg.appLibrary;
+        appLibraryEnabled = cfg.appLibrary && !cfg.homeAllApps;
+        settingsHub = cfg.settingsHub;
         tileMenuEnabled = cfg.tileMenu;
         inputAction = cfg.inputAction;
         inputSources = cfg.inputSources;
@@ -567,8 +607,31 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // show_header false: the whole header row goes (greeting, clock, date, top bar), and the grid takes its height;
         // the dock keeps its place, which is measured from the bottom.
         if (!cfg.showHeader) ((View) findViewById(R.id.leftBlock).getParent()).setVisibility(View.GONE);
+        photoHome = cfg.photoHome;
+        realTimeMotion = cfg.realTimeMotion;
+        liquidGlass = cfg.liquidGlass;
         if (cfg.statusPill) {
-            statusPill = StatusPill.create(this, density, cfg.dockOpacity);
+            // weather_position top_right: the date and time and the weather are one card at the top right, the
+            // weather card (setUpGlance) under the date and time.
+            weatherJoined = cfg.weather && "top_right".equals(cfg.weatherPosition);
+            if (weatherJoined) {
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                // As the pill: no offscreen buffer when it fades.
+                card.forceHasOverlappingRendering(false);
+                clockRow = StatusPill.row(this, density);
+                card.addView(clockRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                if (cfg.liquidGlass) LiquidGlass.install(card, 26 * density, true, true).overWallpaperOnly();
+                else card.setBackground(cardPlate());
+                statusPill = card;
+            } else {
+                statusPill = StatusPill.create(this, density, cfg.dockOpacity);
+                clockRow = statusPill;
+                // liquid_glass: the pill looks through to the wallpaper behind it instead of the dock's dark glass.
+                if (cfg.liquidGlass) LiquidGlass.install(statusPill, LiquidGlass.CAPSULE, false, true).overWallpaperOnly();
+            }
             ClockFormat.apply(statusPill, cfg.clockFormat);
             // Its right edge lines up with the dock band's.
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -576,7 +639,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             lp.topMargin = Math.round(30 * density);
             lp.rightMargin = Math.round(58 * density);
             root.addView(statusPill, root.indexOfChild(findViewById(R.id.hero)) + 1, lp);
+            wallpaperPlayer.alignCaption(clockRow);
         }
+        if (cfg.homeStatus || cfg.weather) setUpGlance(cfg);
         if (festive) glass.setAccent(festival.accentColor());
         ambient = findViewById(R.id.ambient);
         // The glow is one bitmap, so its alpha can be applied while drawing it. Otherwise every frame of
@@ -764,7 +829,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         });
         // lift shows the focused dock tile's name under it, so the band reaches down over the names as with always_show_names.
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, (cfg.alwaysShowNames || (cfg.liftFocus && cfg.animations)) && cfg.tileNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, (cfg.alwaysShowNames || (cfg.liftFocus && cfg.animations)) && cfg.tileNames && cfg.dockNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
                 singleRow, cfg.dockBandAll));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         hideRowsOnDock = !cfg.peekRows && dockRow && !singleRow;
@@ -913,8 +978,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         boolean settingsCenter = cfg.settingsCenter;
         btnSettings.setOnClickListener(v -> {
-            if (settingsCenter) startActivityForResult(
-                    new Intent(this, SettingsCenterActivity.class), LAUNCHER_SETTINGS_REQUEST);
+            if (settingsCenter || settingsHub) startActivityForResult(settingsScreen(false), LAUNCHER_SETTINGS_REQUEST);
             else if (launcherSettingsButton) startActivityForResult(
                     new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
             else open(systemIntent(Settings.ACTION_SETTINGS));
@@ -932,8 +996,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         });
         btnLibraryTop.setVisibility(cfg.libraryButton && cfg.appLibrary ? View.VISIBLE : View.GONE);
         btnAppearance = findViewById(R.id.btnAppearance);
-        btnAppearance.setOnClickListener(v -> startActivityForResult(new Intent(this, SettingsCenterActivity.class)
-                .putExtra(SettingsCenterActivity.EXTRA_PAGE, SettingsCenterActivity.PAGE_APPEARANCE), LAUNCHER_SETTINGS_REQUEST));
+        btnAppearance.setOnClickListener(v -> startActivityForResult(settingsScreen(true), LAUNCHER_SETTINGS_REQUEST));
         btnAppearance.setVisibility(cfg.appearanceButton ? View.VISIBLE : View.GONE);
         addTopBarApps(cfg.topBarApps, cfg.launchActions);
         iconOnlyButtons = cfg.iconOnlyButtons;
@@ -1126,10 +1189,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         return true;
     }
 
+    /** Settings: the hub (settings_hub) or the list; {@code appearance} opens it on Appearance (the palette button). */
+    private Intent settingsScreen(boolean appearance) {
+        if (settingsHub) {
+            Intent hub = new Intent(this, SettingsHubActivity.class);
+            if (appearance) hub.putExtra(SettingsHubActivity.EXTRA_CATEGORY, SettingsHubActivity.APPEARANCE);
+            return hub;
+        }
+        Intent center = new Intent(this, SettingsCenterActivity.class);
+        if (appearance) center.putExtra(SettingsCenterActivity.EXTRA_PAGE, SettingsCenterActivity.PAGE_APPEARANCE);
+        return center;
+    }
+
     private boolean openLauncherSettingsIfAsked(Intent intent) {
         if (intent != null && ACTION_SETTINGS_CENTER.equals(intent.getAction())) {
             setIntent(new Intent(Intent.ACTION_MAIN));
-            startActivityForResult(new Intent(this, SettingsCenterActivity.class), LAUNCHER_SETTINGS_REQUEST);
+            startActivityForResult(settingsScreen(false), LAUNCHER_SETTINGS_REQUEST);
             return true;
         }
         if (intent != null && ACTION_OPEN_INPUT.equals(intent.getAction())) {
@@ -1188,6 +1263,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        // real_time_motion: after the first window has set the TV's scale on this process, put it back to 1.
+        if (realTimeMotion) root.post(() -> Motion.realTime(this));
         if (UiSounds.enabled()) UiSounds.refresh(this);
         resumedHome = this;
         // pause_key_filter_apps: Home is in front again, so the key helper filters again (Control Center on a held Home).
@@ -1209,6 +1286,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         restartIdleClock();
         promptsPaused = false;
+        if (statusWatcher != null) statusWatcher.start();
+        if (weatherCard != null) {
+            refreshWeather();
+            weatherCard.invalidate();
+        }
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
         switch (tileRefresh.onResume(packagesChangedSinceRebuild())) {
             case REBUILD:
@@ -1465,6 +1547,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         RemoteKeys.release(this);
         cancelHoldOk();
         root.removeCallbacks(showIdleClock);
+        if (statusWatcher != null) statusWatcher.stop();
+        handler.removeCallbacks(weatherTick);
         endReorder();   // Home or another app while reordering keeps the order so far
         wallpaperPlayer.stop();
         stopAmbientAnimation();
@@ -1862,15 +1946,223 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /**
      * The date and time belong to the shelf, as the name does: they go while the rows below are up (those take the
      * screen's top), and while another window has the remote: Control Center's glass panel sits right over the
-     * pill and has its own clock, so the pill would show through it as a second, ghostly date.
+     * pill and has its own clock, so the pill would show through it as a second, ghostly date. The weather on the
+     * pill's card (weatherJoined) goes and comes with it.
      */
     private void updateStatusPill(boolean animate) {
+        // photo_home: the picture's name goes and comes back with the pill (the rows below the dock).
+        wallpaperPlayer.setCaptionShown(!hideRowsOnDock || rowsHidden, animate);
+        if (weatherCard != null && !weatherJoined) {
+            // The weather goes while the rows below are up: they take the top of the screen. Control Center opens on
+            // the right: a card there goes while it is open, as the pill does; one at the left stays.
+            float w = (!hideRowsOnDock || rowsHidden) && !(weatherRight && pillCovered) ? 1f : 0f;
+            if (weatherCard.getAlpha() != w) {
+                weatherCard.animate().cancel();
+                if (animate) {
+                    ViewPropertyAnimator fade = weatherCard.animate().alpha(w).setDuration(w > 0f ? 280 : 120);
+                    // Its icon moves again once the fade is done: drawn while still at 0, it asks for no next frame.
+                    if (w > 0f) fade.withEndAction(weatherCard::invalidate);
+                    fade.start();
+                } else {
+                    weatherCard.setAlpha(w);
+                    if (w > 0f) weatherCard.invalidate();   // its icon moves again
+                }
+            }
+        }
+        updateStatusBarClear(animate);
         if (statusPill == null) return;
         float to = (!hideRowsOnDock || rowsHidden) && !pillCovered ? 1f : 0f;
         if (statusPill.getAlpha() == to) return;
         statusPill.animate().cancel();
-        if (animate) statusPill.animate().alpha(to).setDuration(to > 0f ? 280 : 120).start();
-        else statusPill.setAlpha(to);
+        // The weather on the card moves again once it is back, as after the card's own fade above.
+        Runnable back = to > 0f && weatherJoined && weatherCard != null ? weatherCard::invalidate : null;
+        if (animate) {
+            ViewPropertyAnimator fade = statusPill.animate().alpha(to).setDuration(to > 0f ? 280 : 120);
+            if (back != null) fade.withEndAction(back);
+            fade.start();
+        } else {
+            statusPill.setAlpha(to);
+            if (back != null) back.run();
+        }
+    }
+
+    // ---- status line and weather (home_status, weather) --------------------------------------------------------
+
+    /**
+     * The status bar and the card in a column at the top left: the bar level with the status pill at the top right
+     * (as far in from the left as the pill is from the right), the card under it. The bar stays while the rows below
+     * are up and while Control Center is open; the card steps aside for the rows (updateStatusPill).
+     */
+    private void setUpGlance(Config cfg) {
+        glanceConfig = cfg;
+        glance = new LinearLayout(this);
+        glance.setOrientation(LinearLayout.VERTICAL);
+        glance.setGravity(Gravity.START);
+        glance.setClipChildren(false);
+        glance.setClipToPadding(false);
+        glance.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (cfg.homeStatus) {
+            statusLine = new TextView(this);
+            statusLine.setTypeface(UiFont.get(this, R.string.font_regular));
+            statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            statusLine.setTextColor(0xE6FFFFFF);
+            statusLine.setSingleLine(true);
+            statusLine.setIncludeFontPadding(false);
+            statusLine.setShadowLayer(6 * density, 0, density, 0x8C000000);
+            glance.addView(statusLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            statusWatcher = new HomeStatus.Watcher(this, this::updateStatusLine);
+            // A long grid scrolled up would run its rows under the bar: it steps aside while one is there. (The
+            // field is set further on; the view is already in the layout.)
+            RecyclerView rows = findViewById(R.id.grid);
+            rows.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                    if (dy != 0) updateStatusBarClear(animations && !reducedMotion);
+                }
+            });
+        }
+        if (cfg.weather) {
+            weatherCard = new WeatherCard(this, cfg.animations && !cfg.reducedMotion);
+            if (weatherJoined) {
+                weatherCard.setRule(true);   // the pill's card has the glass; a hairline under the date and time
+            } else if (cfg.liquidGlass) {
+                LiquidGlass.install(weatherCard, 26 * density, true, true).overWallpaperOnly();
+            } else {
+                weatherCard.setBackground(cardPlate());
+            }
+            weatherCard.setReport(Weather.cached(this));   // the last answer at once; refreshWeather brings a new one
+            weatherRight = "top_right".equals(cfg.weatherPosition) || "right".equals(cfg.weatherPosition);
+            if (weatherJoined) {
+                ((ViewGroup) statusPill).addView(weatherCard);
+            } else if (!weatherRight) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = statusLine != null ? Math.round(12 * density) : 0;
+                glance.addView(weatherCard, lp);
+            }
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
+        lp.topMargin = Math.round(40 * density);
+        lp.leftMargin = Math.round(58 * density);
+        int at = statusPill != null ? root.indexOfChild(statusPill) + 1 : root.indexOfChild(findViewById(R.id.hero)) + 1;
+        root.addView(glance, at, lp);
+        if (weatherCard != null && weatherRight && !weatherJoined) {
+            placeWeatherRight("top_right".equals(cfg.weatherPosition));
+        }
+        if (statusPill != null) {
+            // The bar's middle on the middle of the date and time (or the card's top on the pill's top), wherever
+            // the pill's height (the clock's font, a 12-hour time) and the bar's font put them.
+            View.OnLayoutChangeListener level = (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (clockRow.getHeight() == 0) return;
+                int middle = statusPill.getTop() + (clockRow == statusPill ? 0 : clockRow.getTop())
+                        + clockRow.getHeight() / 2;
+                int want = statusLine != null ? middle - statusLine.getHeight() / 2 : statusPill.getTop();
+                FrameLayout.LayoutParams g = (FrameLayout.LayoutParams) glance.getLayoutParams();
+                if (want > 0 && g.topMargin != want) {
+                    g.topMargin = want;
+                    glance.post(() -> glance.setLayoutParams(g));
+                }
+            };
+            statusPill.addOnLayoutChangeListener(level);
+            if (clockRow != statusPill) clockRow.addOnLayoutChangeListener(level);
+            if (statusLine != null) statusLine.addOnLayoutChangeListener(level);
+        }
+    }
+
+    /** The weather card's plate without liquid_glass: dark glass with a faint rim. */
+    private GradientDrawable cardPlate() {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(26 * density);
+        bg.setColor(0xB31C1C1F);
+        bg.setStroke(Math.max(1, Math.round(density)), 0x33FFFFFF);
+        return bg;
+    }
+
+    /**
+     * The card on its own at the right, its right edge where the status pill's is: weather_position right puts its
+     * foot level with the foot of the shelf's name, across the screen from it; top_right without the status pill
+     * puts it where the pill would be. (top_right with the pill: the pill's card, weatherJoined.)
+     */
+    private void placeWeatherRight(boolean top) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+        lp.rightMargin = Math.round(58 * density);
+        lp.topMargin = Math.round((top ? 30 : 170) * density);   // right: until the shelf's name is laid out
+        root.addView(weatherCard, root.indexOfChild(glance) + 1, lp);
+        View anchor = top ? null : findViewById(R.id.hero);
+        if (anchor == null) return;
+        View.OnLayoutChangeListener place = (v, l, t, r, b, ol, ot, or, ob) -> {
+            if (anchor.getHeight() == 0 || weatherCard.getHeight() == 0) return;
+            int want = anchor.getBottom() - weatherCard.getHeight();
+            FrameLayout.LayoutParams g = (FrameLayout.LayoutParams) weatherCard.getLayoutParams();
+            if (want > 0 && g.topMargin != want) {
+                g.topMargin = want;
+                weatherCard.post(() -> weatherCard.setLayoutParams(g));
+            }
+        };
+        anchor.addOnLayoutChangeListener(place);
+        weatherCard.addOnLayoutChangeListener(place);
+    }
+
+    /**
+     * The status bar steps aside while a row of the grid is under it (a long grid scrolled up past the top) and comes
+     * back when the rows go down again. Only shown rows count: the hidden ones below the dock are faded to nothing.
+     */
+    private void updateStatusBarClear(boolean animate) {
+        if (statusLine == null || grid == null) return;
+        boolean clear = true;
+        if (statusLine.getHeight() > 0) {
+            int[] at = new int[2];
+            statusLine.getLocationInWindow(at);
+            int limit = at[1] + statusLine.getHeight() + Math.round(10 * density);
+            for (int i = 0; i < grid.getChildCount() && clear; i++) {
+                View item = grid.getChildAt(i);
+                if (item.getAlpha() <= 0.01f) continue;
+                item.getLocationInWindow(at);
+                if (at[1] < limit) clear = false;
+            }
+        }
+        float to = clear ? 1f : 0f;
+        if (statusBarTarget == to) return;   // there, or on its way there
+        statusBarTarget = to;
+        statusLine.animate().cancel();
+        if (animate) statusLine.animate().alpha(to).setDuration(clear ? 240 : 120).start();
+        else statusLine.setAlpha(to);
+    }
+
+    private void updateStatusLine() {
+        if (statusLine == null || isDestroyed()) return;
+        HomeStatus.Snapshot snapshot = HomeStatus.read(this, glanceConfig);
+        CharSequence line = HomeStatus.render(this, snapshot, glanceConfig.homeStatusFields, statusLine.getTextSize());
+        statusLine.setText(line);
+        statusLine.setVisibility(line.length() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /** A new report when the one shown is old or for another place; again in 30 minutes while Home is in front. */
+    private void refreshWeather() {
+        handler.removeCallbacks(weatherTick);
+        if (weatherCard == null || isDestroyed()) return;
+        Weather.Place place = Weather.place(this, glanceConfig);
+        if (place == null) {
+            weatherCard.setReport(null);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        // Every 30 minutes, and just after midnight too: the line is the day's hours.
+        handler.postDelayed(weatherTick, Math.min(Weather.REFRESH_MS, Weather.msToMidnight(now) + 60_000L));
+        if (Weather.fresh(weatherCard.report(), place, now)) return;
+        Weather.refresh(this, place, report -> {
+            if (isDestroyed()) return;
+            if (report != null) {
+                weatherCard.setReport(report);
+            } else if (resumed) {
+                // No network yet (a boot) or the service did not answer: try again in five minutes.
+                handler.removeCallbacks(weatherTick);
+                handler.postDelayed(weatherTick, 5L * 60 * 1000);
+            }
+        });
     }
 
     /** Ends the mode and saves the order if it changed since the mode started. */
@@ -2238,7 +2530,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroArt.forceHasOverlappingRendering(false);
         if (scrimPercent <= 0) return;   // cinematic_scrim 0: no scrim at all
         View scrim = findViewById(R.id.heroScrim);
-        Drawable shade = scrimDrawable();
+        Drawable shade = photoHome ? photoScrimDrawable() : scrimDrawable();
         // On the bitmap's paint, not the view: a view's alpha would draw the full screen through an offscreen buffer.
         shade.setAlpha(scrimPercent * 255 / 100);
         scrim.setBackground(shade);
@@ -2265,6 +2557,58 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         BitmapDrawable scrim = new BitmapDrawable(getResources(), bmp);
         scrim.setGravity(Gravity.FILL);
         return scrim;
+    }
+
+    /**
+     * photo_home: the scrim for a photograph. A light shade along the top for the clock and the picture's name, the
+     * middle of the picture left alone, and the dark only from the middle down, deepest under the dock, with a little
+     * more on the side of the shelf's name. Eased stops, so no line shows where the shade begins; dithered.
+     */
+    private Drawable photoScrimDrawable() {
+        int w = 480, h = 270;
+        boolean rtl = getResources().getBoolean(R.bool.rtl_menu_bar);
+        // Shade down the screen (top, clear middle, deepest at the bottom) and toward the shelf's name from its side,
+        // the side one only from the middle down. Eased between stops; ordered dither against bands once stretched.
+        float[] vy = {0f, 0.09f, 0.19f, 0.27f, 0.42f, 0.52f, 0.64f, 0.8f, 1f};
+        float[] va = {0.34f, 0.18f, 0.05f, 0f, 0f, 0.08f, 0.27f, 0.54f, 0.72f};
+        float[] sx = {0f, 0.28f, 0.55f};
+        float[] sa = {0.3f, 0.12f, 0f};
+        int[] bayer = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+        int[] px = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            float fy = (y + 0.5f) / h;
+            float v = eased(vy, va, fy);
+            float mask = smooth(0.3f, 0.5f, fy);
+            for (int x = 0; x < w; x++) {
+                float fx = (x + 0.5f) / w;
+                float side = eased(sx, sa, rtl ? 1f - fx : fx) * mask;
+                float a = 1f - (1f - v) * (1f - side);
+                int alpha = Math.max(0, Math.min(255, (int) (a * 255f + bayer[(y & 3) * 4 + (x & 3)] / 16f)));
+                px[y * w + x] = alpha << 24 | 0x000306;   // a black with a little blue in it, as night shade is
+            }
+        }
+        Bitmap bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+        BitmapDrawable scrim = new BitmapDrawable(getResources(), bmp);
+        scrim.setGravity(Gravity.FILL);
+        scrim.setFilterBitmap(true);
+        return scrim;
+    }
+
+    /** The value at {@code t} on a curve through these stops, eased (smoothstep) between each pair. */
+    private static float eased(float[] at, float[] value, float t) {
+        if (t <= at[0]) return value[0];
+        for (int i = 1; i < at.length; i++) {
+            if (t <= at[i]) {
+                float u = smooth(at[i - 1], at[i], t);
+                return value[i - 1] + (value[i] - value[i - 1]) * u;
+            }
+        }
+        return value[value.length - 1];
+    }
+
+    private static float smooth(float from, float to, float t) {
+        float u = Math.max(0f, Math.min(1f, (t - from) / (to - from)));
+        return u * u * (3f - 2f * u);
     }
 
     /** Swaps the backdrop to this app's artwork: fade out, swap, fade in, the way the shelf's name changes. */
@@ -3087,7 +3431,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void updateClockVisibility() {
         boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
         clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
-        if (statusPill != null) statusPill.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+        if (clockRow != null) clockRow.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
         handler.removeCallbacks(clockCheck);
         if (valid) {
             updateGreeting();

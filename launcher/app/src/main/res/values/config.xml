@@ -585,6 +585,20 @@
          across it in the direction focus moved and it tilts that way for a moment; no glass is drawn, and the name shows
          under every focused tile, the dock's too. "focus_style": "lift" in a theme's config.json. -->
     <string name="focus_style" translatable="false">glass</string>
+    <!-- focus_style "tvos" is lift made calmer: the tile springs up less far (1.1x), with a lit rim in place of the
+         sweep and the tilt, and the tiles around it dim slightly. -->
+    <!-- true: Home as a photograph. With cinematic_home, the shelf's scrim takes a photo profile (a light shade at the
+         top for the clock, the dark only under the dock), the picture's name (wallpaper_captions) sits at the top left
+         level with the status pill, a rotating wallpaper crossfades, and grid_blur is a real blur. "photo_home": true
+         in a theme's config.json. -->
+    <bool name="photo_home">false</bool>
+    <!-- true: the status pill, Control Center, the settings panels and the App library in a glass that bends the
+         wallpaper behind its edges (Android 13 and later; a tinted glass with the same rim where it cannot see the
+         wallpaper). "liquid_glass": true in a theme's config.json. -->
+    <bool name="liquid_glass">false</bool>
+    <!-- true: the launcher's animations run at their designed speed when the TV's animator duration scale is lower
+         (0.5 on some sets); a scale of 0 still turns them off. "real_time_motion": true in a theme's config.json. -->
+    <bool name="real_time_motion">false</bool>
     <!-- An app's window grows out of its tile when it opens, instead of the plain fade (the TV's transition animations
          must be on). "launch_zoom": true in a theme's config.json. -->
     <bool name="launch_zoom">false</bool>
@@ -612,6 +626,38 @@
     <!-- true: Home and Control Center play their own soft focus and open sounds (res/raw/ui_move, ui_select) instead of
          the system's tick, while the TV's touch sounds are on. "ui_sounds": true in a theme's config.json. -->
     <bool name="ui_sounds">false</bool>
+
+    <!-- true: every app with a TV or phone launcher entry is on Home (hidden_apps aside), whatever the App library
+         added or took off, and the library has no way in. "home_all_apps": true in a theme. -->
+    <bool name="home_all_apps">false</bool>
+    <!-- false: no name under the focused dock tile, which the shelf's big title already names ("dock_names"). -->
+    <bool name="dock_names">true</bool>
+    <!-- true: the network and the connected HDMI device in a line under the status pill ("home_status"). The parts, in
+         order ("home_status_fields"): wifi (connected or not), signal (bars), band (2.4/5 GHz), standard (Wi-Fi 4/5/6),
+         speed (link rate), ip (the TV's address), hdmi (the device on an HDMI input that is connected). -->
+    <bool name="home_status">false</bool>
+    <string-array name="home_status_fields" translatable="false">
+        <item>wifi</item>
+        <item>signal</item>
+        <item>band</item>
+        <item>hdmi</item>
+    </string-array>
+    <!-- true: today's weather, a temperature line for the day and the air (PM2.5) at the TV's place, with that city's
+         rank among about a hundred world cities, in a glass card under the status pill ("weather"). Needs the network:
+         Open-Meteo (open-meteo.com) every 30 minutes while Home is on screen. -->
+    <bool name="weather">false</bool>
+    <!-- "latitude,longitude,name" in place of the TV's own location setting (mitv_user_location); "" uses the TV's. -->
+    <string name="weather_place" translatable="false"></string>
+    <!-- Where the weather card sits: "left" under the status line at the top left, "top_right" one card with the
+         status pill at the top right (the date and time its first line), "right" at the right, its foot level with
+         the shelf's name. -->
+    <string name="weather_position" translatable="false">left</string>
+    <!-- true: Settings as a column of categories and cards of choices (SettingsHubActivity) instead of the list. -->
+    <bool name="settings_hub">false</bool>
+    <!-- liquid_glass's look: glass_material clear, standard, frosted or solid; glass_edge none, fine, standard or
+         bright. Settings can change both on the TV. -->
+    <string name="glass_material" translatable="false">standard</string>
+    <string name="glass_edge" translatable="false">standard</string>
 
     <!-- Tiles drawn from the app's icon and name instead of its banner (for banners that crop badly). -->
     <string-array name="icon_tiles" translatable="false">

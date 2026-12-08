@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings hub line icon (keyboard: keys and a space bar), in the Control Center set: 24 grid, 2-unit round strokes. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M4.5,5.5 H19.5 A2.5,2.5 0 0 1 22,8 V16 A2.5,2.5 0 0 1 19.5,18.5 H4.5 A2.5,2.5 0 0 1 2,16 V8 A2.5,2.5 0 0 1 4.5,5.5 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M6,9 h0.01 M10,9 h0.01 M14,9 h0.01 M18,9 h0.01 M6,12.3 h0.01 M10,12.3 h0.01 M14,12.3 h0.01 M18,12.3 h0.01 M8,15.6 H16" />
+</vector>

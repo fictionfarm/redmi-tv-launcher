@@ -143,6 +143,12 @@ final class ControlCenter {
         audio = ctx.getSystemService(AudioManager.class);
 
         panel = root.findViewById(R.id.panel);
+        // real_time_motion: this can be the first window of the process (the key helper's overlay), so set it here too.
+        if (config.realTimeMotion) panel.post(() -> Motion.realTime(ctx));
+        // liquid_glass: over Home the panel looks through to the wallpaper; over an app, a tinted glass.
+        if (config.liquidGlass) {
+            LiquidGlass.install(panel, 30 * density, true, MainActivity.homeInFront());
+        }
         grid = root.findViewById(R.id.ccGrid);
         module = root.findViewById(R.id.ccModule);
         title = root.findViewById(R.id.ccTitle);
@@ -308,7 +314,9 @@ final class ControlCenter {
                 return left > 0 ? ctx.getString(R.string.cc_timer_left, left) : ctx.getString(R.string.cc_timer_off);
             }
             case "settings":
-                return ctx.getString(R.string.cc_settings_status);
+                // settings_hub: the gear opens every setting, not only the launcher's.
+                return ctx.getString(config != null && config.settingsHub
+                        ? R.string.cc_settings_hub_status : R.string.cc_settings_status);
             default:
                 return "";
         }
@@ -862,8 +870,11 @@ final class ControlCenter {
     /** Animation time that lasts `real` ms on screen: this firmware runs animators at half time
      *  (animator_duration_scale 0.5), which would make the panel snap. Reduced motion keeps it short. */
     private long ms(long real) {
-        if (animatorScale <= 0f) return 0;
+        // The process's own scale where Android tells it: real_time_motion may have put it back to 1 already.
+        float scale = android.os.Build.VERSION.SDK_INT >= 33 ? android.animation.ValueAnimator.getDurationScale()
+                : animatorScale;
+        if (scale <= 0f) return 0;
         long wanted = reducedMotion ? Math.min(real, Motion.REDUCED_MS) : real;
-        return (long) (wanted / animatorScale);
+        return (long) (wanted / scale);
     }
 }

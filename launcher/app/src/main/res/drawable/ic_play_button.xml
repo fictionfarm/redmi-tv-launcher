@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A red play button: a rounded red field with a white triangle, for banner_youtube. Drawn here, not taken from
+     anyone's artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="112dp"
+    android:height="80dp"
+    android:viewportWidth="140"
+    android:viewportHeight="100">
+    <path
+        android:fillColor="#FFFF0033"
+        android:pathData="M28,0 H112 A28,28 0 0 1 140,28 V72 A28,28 0 0 1 112,100 H28 A28,28 0 0 1 0,72 V28 A28,28 0 0 1 28,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56,29 L56,71 L92,50 Z" />
+</vector>

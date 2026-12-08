@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SettingsHubActivity: a card's title and value views, and a switch card's focus hook. -->
+    <item name="hub_parts" type="id" />
+    <item name="hub_focus" type="id" />
+    <!-- SettingsHubActivity: a picture value's slider, which takes Left and Right. -->
+    <item name="hub_slider" type="id" />
+</resources>
