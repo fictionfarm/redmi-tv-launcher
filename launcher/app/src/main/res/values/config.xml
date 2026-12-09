@@ -649,9 +649,15 @@
     <!-- "latitude,longitude,name" in place of the TV's own location setting (mitv_user_location); "" uses the TV's. -->
     <string name="weather_place" translatable="false"></string>
     <!-- Where the weather card sits: "left" under the status line at the top left, "top_right" one card with the
-         status pill at the top right (the date and time its first line), "right" at the right, its foot level with
-         the shelf's name. -->
+         status pill at the top right (the date and time its first line; the status line goes with it while the rows below
+         the dock are up), "right" at the right, its foot level with the shelf's name. -->
     <string name="weather_position" translatable="false">left</string>
+    <!-- "side,top,bottom" in dp from the screen's edges: the shelf's name, the tiles and the card at the sides (the
+         tiles grow or shrink with the room), the card's top edge and the status line's letters and icons at the top,
+         the dock's tiles at the foot. The status line starts where the dock's first tile does as Home shows it,
+         focused: its zoom reaches past the side line. A fourth part puts the status line's letters that far from the top
+         instead. "" (or a part left out) keeps the built-in spacing. -->
+    <string name="home_inset" translatable="false"></string>
     <!-- true: Settings as a column of categories and cards of choices (SettingsHubActivity) instead of the list. -->
     <bool name="settings_hub">false</bool>
     <!-- liquid_glass's look: glass_material clear, standard, frosted or solid; glass_edge none, fine, standard or

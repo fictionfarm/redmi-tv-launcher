@@ -22,6 +22,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Point;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
@@ -257,6 +258,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean weatherRight;
     /** weather_position top_right with the status pill: the weather card is the lower part of the pill's card. */
     private boolean weatherJoined;
+    /** home_inset in px: the sides, the top and the dock tiles' foot from the screen's edges; -1 keeps the built-in. */
+    private int insetSide = -1, insetTop = -1, insetBottom = -1;
+    /** home_inset's fourth part in px: the status line's letters' top from the screen's; -1 puts them on the top line. */
+    private int insetStatusTop = -1;
+    /**
+     * home_inset: the screen's x, in px, where the dock's first tile starts as Home shows it, focused (a Home press
+     * always comes back to it): its zoom reaches past the side line. The status line's first icon starts there. -1
+     * until the grid is laid out.
+     */
+    private int statusEdge = -1;
     private HomeStatus.Watcher statusWatcher;
     private Config glanceConfig;
     private final Runnable weatherTick = this::refreshWeather;
@@ -592,6 +603,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
         root = findViewById(R.id.root);
         root.setBackgroundColor(cfg.backgroundColor);
+        parseHomeInset(cfg.homeInset);
         // root fills the window with an opaque colour (Config keeps background_color opaque), so the window's own
         // black under it is a second full-screen fill on every frame for nothing. The starting window still uses
         // the theme's background, so launch looks the same.
@@ -636,8 +648,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Its right edge lines up with the dock band's.
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
-            lp.topMargin = Math.round(30 * density);
-            lp.rightMargin = Math.round(58 * density);
+            lp.topMargin = inset(insetTop, 30);
+            lp.rightMargin = inset(insetSide, 58);
             root.addView(statusPill, root.indexOfChild(findViewById(R.id.hero)) + 1, lp);
             wallpaperPlayer.alignCaption(clockRow);
         }
@@ -653,6 +665,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (!ambientGlow) ambient.setVisibility(View.GONE);
         heroName = findViewById(R.id.heroName);
         hero = findViewById(R.id.hero);
+        if (insetSide >= 0) {
+            // home_inset: the name starts where the dock's first tile does.
+            FrameLayout.LayoutParams at = (FrameLayout.LayoutParams) hero.getLayoutParams();
+            at.setMarginStart(insetSide);
+            hero.setLayoutParams(at);
+        }
         // The hero is now a group (name, and the cinematic lines): without this every fade of the default
         // shelf would render it through an offscreen buffer first, as the glow above notes.
         hero.forceHasOverlappingRendering(false);
@@ -755,6 +773,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         libraryExcludedApps = new HashSet<>(cfg.libraryExcludedApps);
 
         grid = findViewById(R.id.grid);
+        if (insetSide >= 0) {
+            // home_inset: the grid's column as wide as puts the first tile's edge insetSide from the screen's; the
+            // tiles take the room (AppAdapter.tileWidthPx).
+            View column = (View) ((View) grid.getParent()).getParent();
+            int pad = AppAdapter.sidePaddingFor(insetSide, getResources().getDisplayMetrics().widthPixels, COLUMNS,
+                    grid.getPaddingLeft(), density);
+            column.setPaddingRelative(pad, column.getPaddingTop(), pad, column.getPaddingBottom());
+        }
         rtlAppGrid = getResources().getBoolean(R.bool.rtl_app_grid);
         // Mirror only the app grid; the header and other locales keep their own layouts.
         // single_row: one span laid out sideways, so the same adapter, glass and dock band serve a scrolling row.
@@ -854,6 +880,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Item height follows the tile size, which follows the columns and the rows that must fit (AppAdapter.tileWidthPx).
             int inner = (r - l) - grid.getPaddingLeft() - grid.getPaddingRight();
             int tileW = AppAdapter.tileWidthPx(inner, h, COLUMNS, rowsBelowDock, cfg.dockTitle, cfg.dockRow, density);
+            if (insetSide >= 0 && MainActivity.this.dockRow && !singleRow && !rtlAppGrid) {
+                // home_inset: the status line starts where Home's focused first tile does (statusEdge), its zoom past
+                // the tile's own edge.
+                Rect at = new Rect();
+                root.offsetDescendantRectToMyCoords(v, at);
+                int edge = at.left + grid.getPaddingLeft() + (inner / COLUMNS - tileW) / 2
+                        - Math.round(tileW * (adapter.focusScale() - 1f) / 2f);
+                if (edge != statusEdge) {
+                    statusEdge = edge;
+                    placeGlanceInk();
+                }
+            }
             int itemH = AppAdapter.itemHeightPx(AppAdapter.tileHeightPx(tileW), true, cfg.tileNames, density);
             int dockRow = itemH + (int) (AppAdapter.DOCK_EXTRA_DP * density);   // item height plus DockDecoration offsets
             int gridRows = itemH * rowsBelowDock;
@@ -866,9 +904,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
             // No dock to push down: the grid starts at the top, with room for the first row's zoom and glass.
             if (!MainActivity.this.dockRow) want = (int) (AppAdapter.TOP_ROOM_DP * density);
+            // home_inset's bottom: the dock's tiles end that far above the screen's foot. Above the dock's first
+            // tile are DockDecoration's 6dp and item_app.xml's 8dp padding.
+            boolean footSet = insetBottom >= 0 && MainActivity.this.dockRow && !singleRow;
+            if (footSet) {
+                int gridTop = ((View) v.getParent()).getTop() + t;
+                int foot = root.getHeight() > 0 ? root.getHeight() : getResources().getDisplayMetrics().heightPixels;
+                want = Math.max(shelfClearance, foot - insetBottom - gridTop - (int) (6 * density)
+                        - Math.round(8 * density) - AppAdapter.tileHeightPx(tileW));
+            }
             // A single row never shows the names under its tiles (the title above the row names the app), so the
             // 7dp gap and 22dp label item_app.xml keeps for them would only lift the row: sit it that much lower.
-            if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
+            if (singleRow && !cfg.alwaysShowNames && !footSet) want += (int) (29 * density);
             if (grid.getPaddingTop() != want) {
                 grid.setPadding(grid.getPaddingLeft(), want, grid.getPaddingRight(), grid.getPaddingBottom());
                 // A vertical grid parks the dock on the new padding line by scrolling (onTileFocused); a sideways
@@ -1991,7 +2038,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /**
      * The status bar and the card in a column at the top left: the bar level with the status pill at the top right
      * (as far in from the left as the pill is from the right), the card under it. The bar stays while the rows below
-     * are up and while Control Center is open; the card steps aside for the rows (updateStatusPill).
+     * are up (unless the card is the pill's, top_right) and while Control Center is open; the card steps aside for the
+     * rows (updateStatusPill).
      */
     private void setUpGlance(Config cfg) {
         glanceConfig = cfg;
@@ -2044,17 +2092,23 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
-        lp.topMargin = Math.round(40 * density);
-        lp.leftMargin = Math.round(58 * density);
+        lp.topMargin = inset(insetTop, 40);
+        lp.leftMargin = inset(insetSide, 58);
         int at = statusPill != null ? root.indexOfChild(statusPill) + 1 : root.indexOfChild(findViewById(R.id.hero)) + 1;
         root.addView(glance, at, lp);
         if (weatherCard != null && weatherRight && !weatherJoined) {
             placeWeatherRight("top_right".equals(cfg.weatherPosition));
         }
-        if (statusPill != null) {
+        boolean inkPlaced = (insetTop >= 0 || insetStatusTop >= 0) && statusLine != null;
+        if (statusPill != null || inkPlaced) {
             // The bar's middle on the middle of the date and time (or the card's top on the pill's top), wherever
-            // the pill's height (the clock's font, a 12-hour time) and the bar's font put them.
+            // the pill's height (the clock's font, a 12-hour time) and the bar's font put them. home_inset: its
+            // letters and icons from the top line down instead, level with the card's top edge (placeGlanceInk).
             View.OnLayoutChangeListener level = (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (inkPlaced) {
+                    placeGlanceInk();
+                    return;
+                }
                 if (clockRow.getHeight() == 0) return;
                 int middle = statusPill.getTop() + (clockRow == statusPill ? 0 : clockRow.getTop())
                         + clockRow.getHeight() / 2;
@@ -2065,10 +2119,54 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     glance.post(() -> glance.setLayoutParams(g));
                 }
             };
-            statusPill.addOnLayoutChangeListener(level);
-            if (clockRow != statusPill) clockRow.addOnLayoutChangeListener(level);
+            if (statusPill != null) {
+                statusPill.addOnLayoutChangeListener(level);
+                if (clockRow != statusPill) clockRow.addOnLayoutChangeListener(level);
+            }
             if (statusLine != null) statusLine.addOnLayoutChangeListener(level);
         }
+    }
+
+    /** home_inset "side,top,bottom[,status top]" in dp (a part left out, or not a number, keeps its default). */
+    private void parseHomeInset(String spec) {
+        String[] parts = spec == null || spec.isEmpty() ? new String[0] : spec.split(",");
+        int[] px = {-1, -1, -1, -1};
+        for (int i = 0; i < Math.min(px.length, parts.length); i++) {
+            try {
+                float dp = Float.parseFloat(parts[i].trim());
+                if (dp >= 0f) px[i] = Math.round(dp * density);
+            } catch (NumberFormatException builtIn) {
+                // this side keeps the built-in spacing
+            }
+        }
+        insetSide = px[0];
+        insetTop = px[1];
+        insetBottom = px[2];
+        insetStatusTop = px[3];
+    }
+
+    /**
+     * home_inset: the status line's first icon or letter at statusEdge, and its letters and icons from the top line
+     * down, level with the card's top edge (or from its fourth part down). Measured on the drawn line (HomeStatus.ink), so neither the room its
+     * icons keep round them nor its font's space above the letters shows.
+     */
+    private void placeGlanceInk() {
+        if (glance == null || statusLine == null) return;
+        Point ink = HomeStatus.ink(statusLine);
+        if (ink == null) return;
+        FrameLayout.LayoutParams g = (FrameLayout.LayoutParams) glance.getLayoutParams();
+        int line = insetStatusTop >= 0 ? insetStatusTop : insetTop;
+        int top = line >= 0 ? line - statusLine.getTop() - ink.y : g.topMargin;
+        int left = statusEdge >= 0 ? statusEdge - statusLine.getLeft() - ink.x : g.leftMargin;
+        if (top == g.topMargin && left == g.leftMargin) return;
+        g.topMargin = top;
+        g.leftMargin = left;
+        glance.post(() -> glance.setLayoutParams(g));
+    }
+
+    /** A home_inset value in px, or the built-in {@code dp} where the theme sets none. */
+    private int inset(int px, float dp) {
+        return px >= 0 ? px : Math.round(dp * density);
     }
 
     /** The weather card's plate without liquid_glass: dark glass with a faint rim. */
@@ -2088,8 +2186,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void placeWeatherRight(boolean top) {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
-        lp.rightMargin = Math.round(58 * density);
-        lp.topMargin = Math.round((top ? 30 : 170) * density);   // right: until the shelf's name is laid out
+        lp.rightMargin = inset(insetSide, 58);
+        lp.topMargin = top ? inset(insetTop, 30) : Math.round(170 * density);   // right: until the name is laid out
         root.addView(weatherCard, root.indexOfChild(glance) + 1, lp);
         View anchor = top ? null : findViewById(R.id.hero);
         if (anchor == null) return;
@@ -2112,7 +2210,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     private void updateStatusBarClear(boolean animate) {
         if (statusLine == null || grid == null) return;
-        boolean clear = true;
+        // weather_position top_right: the bar is level with the card and goes with it while the rows below are up.
+        boolean clear = !(weatherJoined && hideRowsOnDock && !rowsHidden);
         if (statusLine.getHeight() > 0) {
             int[] at = new int[2];
             statusLine.getLocationInWindow(at);

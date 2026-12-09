@@ -1,10 +1,13 @@
 package com.gathin.tvhome;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
@@ -22,9 +25,11 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ImageSpan;
+import android.widget.TextView;
 
 import java.net.Inet4Address;
 import java.util.ArrayList;
@@ -274,6 +279,38 @@ final class HomeStatus {
         out.append("￼ ");
         out.setSpan(new ImageSpan(d, Build.VERSION.SDK_INT >= 29 ? ImageSpan.ALIGN_CENTER : ImageSpan.ALIGN_BASELINE),
                 at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /**
+     * The top left of a status line's drawn letters and icons within it (white at a quarter or more, so not their
+     * black shadow), or null before it has a layout or with nothing drawn: what home_inset lines up.
+     */
+    static Point ink(TextView line) {
+        Layout layout = line.getLayout();
+        int w = line.getWidth(), h = line.getHeight();
+        if (layout == null || w <= 0 || h <= 0) return null;
+        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(bitmap);
+            canvas.translate(line.getTotalPaddingLeft(), line.getTotalPaddingTop());
+            line.getPaint().setColor(line.getCurrentTextColor());   // as TextView.onDraw sets it
+            layout.draw(canvas);
+            int[] px = new int[w * h];
+            bitmap.getPixels(px, 0, w, 0, 0, w, h);
+            int left = w, top = -1;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < left; x++) {
+                    int c = px[y * w + x];
+                    if (Color.alpha(c) * Color.red(c) < 0x40 * 0xFF) continue;
+                    if (top < 0) top = y;
+                    left = x;
+                    break;
+                }
+            }
+            return top < 0 ? null : new Point(left, top);
+        } finally {
+            bitmap.recycle();
+        }
     }
 
     private static Drawable tinted(Context ctx, int res, float textPx) {

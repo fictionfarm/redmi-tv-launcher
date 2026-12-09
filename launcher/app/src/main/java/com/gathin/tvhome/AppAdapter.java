@@ -134,6 +134,23 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return Math.max(Math.round(80 * density), Math.min(design, fit));
     }
 
+    /**
+     * home_inset: the side padding (px) of the grid's column that puts the first tile's edge {@code edge} px from the
+     * screen's, with the grid's own {@code gridPad} inside it; the tiles grow or shrink with the room
+     * (tileWidthPx), so the padding is found by halving.
+     */
+    static int sidePaddingFor(int edge, int screenW, int columns, int gridPad, float density) {
+        int lo = 0, hi = Math.max(0, edge);
+        while (lo < hi) {
+            int p = (lo + hi + 1) / 2;
+            int inner = screenW - 2 * (p + gridPad);
+            int at = p + gridPad + (inner / columns - tileWidthPx(inner, columns, density)) / 2;
+            if (at <= edge) lo = p;
+            else hi = p - 1;
+        }
+        return lo;
+    }
+
     static int tileHeightPx(int tileWidthPx) {
         return Math.round(tileWidthPx * DESIGN_H_DP / DESIGN_W_DP);
     }

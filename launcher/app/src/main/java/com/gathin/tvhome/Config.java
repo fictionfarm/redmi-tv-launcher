@@ -205,8 +205,19 @@ final class Config {
     boolean weather;
     /** weather_place: "latitude,longitude,name" in place of the TV's own location setting; "" uses the TV's. */
     String weatherPlace = "";
-    /** weather_position: "left" (under the status line), "top_right" (one card with the status pill) or "right". */
+    /**
+     * weather_position: "left" (under the status line), "top_right" (one card with the status pill; the status line
+     * goes with it while the rows below the dock are up) or "right".
+     */
     String weatherPosition = "left";
+    /**
+     * home_inset: "side,top,bottom" in dp from the screen's edges: the shelf's name, the tiles and the card at the
+     * sides, the card's top edge and the status line's letters and icons at the top, the dock's tiles at the foot.
+     * The status line starts where the dock's first tile does as Home shows it, focused: its zoom reaches past the
+     * side line. A fourth part puts the status line's letters that far from the top instead. "" (or a part left out)
+     * keeps the built-in spacing.
+     */
+    String homeInset = "";
     /** settings_hub: Settings as a category column and cards (SettingsHubActivity) in place of the list. */
     boolean settingsHub;
     /** glass_material and glass_edge (LiquidGlass.style); an on-TV choice wins over the theme. */
@@ -840,6 +851,8 @@ final class Config {
         if (json != null) weatherPlace = string(json, "weather_place", weatherPlace).trim();
         String weatherPosition = res.getString(R.string.weather_position).trim();
         if (json != null) weatherPosition = string(json, "weather_position", weatherPosition).trim();
+        String homeInset = res.getString(R.string.home_inset).trim();
+        if (json != null) homeInset = string(json, "home_inset", homeInset);
         boolean settingsHub = res.getBoolean(R.bool.settings_hub);
         if (json != null) settingsHub = bool(json, "settings_hub", settingsHub);
         String glassMaterial = res.getString(R.string.glass_material);
@@ -889,6 +902,7 @@ final class Config {
         config.weather = weather;
         config.weatherPlace = weatherPlace;
         config.weatherPosition = weatherPosition;
+        config.homeInset = homeInset;
         config.settingsHub = settingsHub;
         config.glassMaterial = glassMaterial;
         config.glassEdge = glassEdge;
