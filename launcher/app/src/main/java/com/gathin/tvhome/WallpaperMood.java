@@ -4,6 +4,9 @@ import java.io.File;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +20,11 @@ import java.util.Set;
 final class WallpaperMood {
     static final String MORNING = "morning", EVENING = "evening", NIGHT = "night";
     static final String[] ALL = {MORNING, EVENING, NIGHT};
+    /**
+     * Not a time of day: the photos added from the TV's storage (MediaImports) that no group names. They fit any
+     * time, so they join whichever group is on; a group with none of its own pictures still falls back to all.
+     */
+    static final String ANY = "any";
     /** Sunrise and sunset in minutes of the day, without a place (or where the sun does not rise or set that day). */
     static final int DEFAULT_SUNRISE = 7 * 60, DEFAULT_SUNSET = 18 * 60 + 30;
     private static final int NOON = 12 * 60;
@@ -50,8 +58,31 @@ final class WallpaperMood {
     static List<File> select(List<File> all, Map<String, Set<String>> groups, String mood) {
         Set<String> names = groups.get(mood);
         if (names == null) return all;
+        Set<String> any = groups.get(ANY);
         List<File> group = new ArrayList<>();
-        for (File file : all) if (names.contains(file.getName())) group.add(file);
-        return group.isEmpty() ? all : group;
+        boolean own = false;
+        for (File file : all) {
+            if (names.contains(file.getName())) {
+                group.add(file);
+                own = true;
+            } else if (any != null && any.contains(file.getName())) {
+                group.add(file);
+            }
+        }
+        return own ? group : all;
+    }
+
+    /** The groups with {@link #ANY} added: those of {@code names} that no group names already. */
+    static Map<String, Set<String>> withAnyTime(Map<String, Set<String>> groups, Set<String> names) {
+        if (groups.isEmpty() || names.isEmpty()) return groups;
+        Set<String> any = new HashSet<>(names);
+        for (String mood : ALL) {
+            Set<String> group = groups.get(mood);
+            if (group != null) any.removeAll(group);
+        }
+        if (any.isEmpty()) return groups;
+        Map<String, Set<String>> out = new HashMap<>(groups);
+        out.put(ANY, Collections.unmodifiableSet(any));
+        return Collections.unmodifiableMap(out);
     }
 }

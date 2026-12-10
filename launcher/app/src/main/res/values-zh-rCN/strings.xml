@@ -394,7 +394,7 @@
     <string name="hub_section_more">更多</string>
     <string name="hub_section_full">完整设置</string>
     <string name="hub_wallpaper">壁纸</string>
-    <string name="hub_wallpaper_value">选择一张，或自动轮换</string>
+    <string name="hub_wallpaper_value">选一张、自动轮换，或添加自己的</string>
     <string name="hub_clock">时钟</string>
     <string name="hub_clock_system">跟随系统</string>
     <string name="hub_clock_12">12 小时制</string>
@@ -514,4 +514,37 @@
     <string name="hub_unknown_sources">安装未知来源应用</string>
     <string name="hub_date_value_rest">时区、手动设置时间</string>
     <string name="hub_security_value_rest">小米账号、远程服务</string>
+    <!-- Photos and videos from the TV's storage (MediaImports) -->
+    <string name="import_photos_title">添加照片</string>
+    <string name="import_videos_title">屏保视频</string>
+    <string name="import_add_photos">从电视存储添加</string>
+    <string name="import_desc_photos">从电视存储和 U 盘挑照片加入主页。桌面会自己存一份，拔掉 U 盘照样显示。</string>
+    <string name="import_desc_videos">从电视存储和 U 盘挑视频加入航拍屏保。屏保会自己存一份，拔掉 U 盘照样能播。</string>
+    <string name="import_allow">允许读取照片和视频</string>
+    <string name="import_desc_allow">安卓会问一次。桌面只读你在这里选的照片和视频，复制一份给主页和屏保用。</string>
+    <string name="import_looking">正在查找电视存储和 U 盘…</string>
+    <string name="import_none_photos">没有找到照片</string>
+    <string name="import_none_videos">没有找到视频</string>
+    <string name="import_desc_none">先把文件放进电视存储或 U 盘。刚插上的 U 盘要等一会儿才会出现。视频支持 MP4、MKV、MOV、M4V、TS。</string>
+    <string name="import_more">只列出最新的 %1$d 个，以及已经加入的。</string>
+    <string name="import_tv">电视存储</string>
+    <string name="import_usb">U 盘</string>
+    <string name="import_source_gone">原文件不在</string>
+    <string name="import_state_photo_in">已在主页照片里。按确认键移出，原文件不动。</string>
+    <string name="import_state_photo_out">按确认键加入主页照片。</string>
+    <string name="import_state_video_in">已在屏保里。按确认键移出，原文件不动。</string>
+    <string name="import_state_video_out">按确认键加入屏保。</string>
+    <string name="import_state_gone">原文件已经不在了：U 盘拔了，或文件删了。连按两次确认键移出这一份。</string>
+    <string name="import_press_again">再按一次确认键移出</string>
+    <string name="import_adding">正在添加…</string>
+    <string name="import_copying">正在复制 %1$d%%</string>
+    <string name="import_added_photo">已加入主页照片</string>
+    <string name="import_added_video">已加入屏保</string>
+    <string name="import_removed_photo">已移出主页照片</string>
+    <string name="import_removed_video">已移出屏保</string>
+    <string name="import_failed">没能复制这个文件</string>
+    <string name="import_remove_failed">没能移出</string>
+    <string name="import_no_space">电视空间不够</string>
+    <string name="import_videos_none">还没有</string>
+    <string name="appearance_mood_any">全天</string>
 </resources>

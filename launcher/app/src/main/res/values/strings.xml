@@ -402,7 +402,7 @@
     <string name="hub_section_more">More</string>
     <string name="hub_section_full">Full settings</string>
     <string name="hub_wallpaper">Wallpaper</string>
-    <string name="hub_wallpaper_value">Choose one, or let them rotate</string>
+    <string name="hub_wallpaper_value">Choose one, let them rotate, or add your own</string>
     <string name="hub_clock">Clock</string>
     <string name="hub_clock_system">As the system</string>
     <string name="hub_clock_12">12-hour</string>
@@ -522,4 +522,37 @@
     <string name="hub_unknown_sources">Install unknown apps</string>
     <string name="hub_date_value_rest">Time zone, set the time by hand</string>
     <string name="hub_security_value_rest">Xiaomi account, remote service</string>
+    <!-- Photos and videos from the TV's storage (MediaImports) -->
+    <string name="import_photos_title">Add Photos</string>
+    <string name="import_videos_title">Screen Saver Videos</string>
+    <string name="import_add_photos">Add from TV Storage</string>
+    <string name="import_desc_photos">Pick photos on the TV or a USB drive for Home. Home keeps its own copy, so the drive can come out.</string>
+    <string name="import_desc_videos">Pick videos on the TV or a USB drive for the aerial screen saver. It keeps its own copy, so the drive can come out.</string>
+    <string name="import_allow">Allow Photos and Videos</string>
+    <string name="import_desc_allow">Android asks once. The launcher reads only what you pick here, and copies it for Home and the screen saver.</string>
+    <string name="import_looking">Looking on the TV and USB drives…</string>
+    <string name="import_none_photos">No photos found</string>
+    <string name="import_none_videos">No videos found</string>
+    <string name="import_desc_none">Put them on the TV or a USB drive first. A drive that was just plugged in can take a minute to show up. Videos: MP4, MKV, MOV, M4V or TS.</string>
+    <string name="import_more">Only the newest %1$d are listed, and any older ones already added.</string>
+    <string name="import_tv">TV storage</string>
+    <string name="import_usb">USB drive</string>
+    <string name="import_source_gone">Original not found</string>
+    <string name="import_state_photo_in">On Home. Press OK to take it out; the original stays.</string>
+    <string name="import_state_photo_out">Press OK to add it to Home\'s photos.</string>
+    <string name="import_state_video_in">In the screen saver. Press OK to take it out; the original stays.</string>
+    <string name="import_state_video_out">Press OK to add it to the screen saver.</string>
+    <string name="import_state_gone">The original is gone: the drive is out, or the file was deleted. Press OK twice to take this copy out.</string>
+    <string name="import_press_again">Press OK again to take it out</string>
+    <string name="import_adding">Adding…</string>
+    <string name="import_copying">Copying %1$d%%</string>
+    <string name="import_added_photo">Added to Home\'s photos</string>
+    <string name="import_added_video">Added to the screen saver</string>
+    <string name="import_removed_photo">Taken out of Home\'s photos</string>
+    <string name="import_removed_video">Taken out of the screen saver</string>
+    <string name="import_failed">Couldn\'t copy this file</string>
+    <string name="import_remove_failed">Couldn\'t take it out</string>
+    <string name="import_no_space">Not enough space on the TV</string>
+    <string name="import_videos_none">None yet</string>
+    <string name="appearance_mood_any">Any time</string>
 </resources>

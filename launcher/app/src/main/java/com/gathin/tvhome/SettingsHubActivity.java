@@ -396,8 +396,12 @@ public final class SettingsHubActivity extends Activity {
     private void rebuild() {
         View focus = getCurrentFocus();
         String key = null;
-        if (focus != null && inside(focus, content)) {
+        boolean inContent = focus != null && inside(focus, content);
+        if (inContent) {
             for (Map.Entry<String, View> e : cards.entrySet()) if (e.getValue() == focus) key = e.getKey();
+            // Off the cards first: taking the focused one away would hand focus to the column's first item, whose
+            // page would then replace this one.
+            railItems.get(category).requestFocus();
         }
         int y = scroll.getScrollY();
         build(category, key);
@@ -645,6 +649,8 @@ public final class SettingsHubActivity extends Activity {
                     choices.edit().putString(Config.SCREENSAVER_KEY, kind).apply();
                     changed();
                 }));
+        grid.add(live("videos", R.drawable.ic_play_button, s(R.string.import_videos_title), this::videoCount,
+                () -> center(SettingsCenterActivity.PAGE_IMPORT_VIDEOS), false));
         grid.add(cycle("idle", R.drawable.ic_timer, s(R.string.hub_idle), () -> idleLabel(config.homeIdleClockMinutes),
                 () -> {
                     choices.edit().putInt(Config.IDLE_CLOCK_KEY, next(IDLE_MINUTES, config.homeIdleClockMinutes)).apply();
@@ -1449,6 +1455,13 @@ public final class SettingsHubActivity extends Activity {
 
     private String idleLabel(int minutes) {
         return minutes <= 0 ? s(R.string.hub_idle_never) : getString(R.string.hub_minutes, minutes);
+    }
+
+    /** How many videos the screen saver has; its page adds them from the TV's storage. */
+    private String videoCount() {
+        int n = Aerials.clips(this).size();
+        return n > 0 ? getResources().getQuantityString(R.plurals.center_saver_aerial_count, n, n)
+                : s(R.string.import_videos_none);
     }
 
     private String sleepLabel() {

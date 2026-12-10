@@ -2,6 +2,7 @@ package com.gathin.tvhome;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -72,5 +73,26 @@ public class WallpaperMoodTest {
         assertEquals(all, WallpaperMood.select(all, groups, WallpaperMood.MORNING));   // none of its pictures here
         assertEquals(all, WallpaperMood.select(all, groups, WallpaperMood.EVENING));   // no group at all
         assertEquals(all, WallpaperMood.select(all, Collections.emptyMap(), WallpaperMood.NIGHT));
+    }
+
+    @Test
+    public void addedPhotosJoinEveryGroupThatIsOn() {
+        List<File> all = files("a.jpg", "b.jpg", "c.jpg", "mine.jpg");
+        Map<String, Set<String>> groups = new HashMap<>();
+        groups.put(WallpaperMood.NIGHT, new HashSet<>(Collections.singletonList("a.jpg")));
+        groups.put(WallpaperMood.MORNING, new HashSet<>(Arrays.asList("b.jpg", "gone.jpg")));
+        // b.jpg is the theme's own (a group names it): it keeps to the morning.
+        Map<String, Set<String>> withMine = WallpaperMood.withAnyTime(groups, new HashSet<>(Arrays.asList("mine.jpg", "b.jpg")));
+        assertEquals(Collections.singleton("mine.jpg"), withMine.get(WallpaperMood.ANY));
+        assertEquals(Arrays.asList("a.jpg", "mine.jpg"), names(WallpaperMood.select(all, withMine, WallpaperMood.NIGHT)));
+        assertEquals(Arrays.asList("b.jpg", "mine.jpg"), names(WallpaperMood.select(all, withMine, WallpaperMood.MORNING)));
+        assertEquals(all, WallpaperMood.select(all, withMine, WallpaperMood.EVENING));   // no group: everything
+        // A group with none of its own pictures here still falls back to all, not to the added ones only.
+        groups.put(WallpaperMood.EVENING, new HashSet<>(Collections.singletonList("gone.jpg")));
+        withMine = WallpaperMood.withAnyTime(groups, Collections.singleton("mine.jpg"));
+        assertEquals(all, WallpaperMood.select(all, withMine, WallpaperMood.EVENING));
+        // Nothing added, or no groups: the map is left as it is.
+        assertTrue(WallpaperMood.withAnyTime(groups, Collections.emptySet()) == groups);
+        assertTrue(WallpaperMood.withAnyTime(Collections.emptyMap(), Collections.singleton("mine.jpg")).isEmpty());
     }
 }

@@ -863,6 +863,8 @@ final class Config {
         glassEdge = choices.getString(GLASS_EDGE_KEY, glassEdge);
         boolean launchZoom = res.getBoolean(R.bool.launch_zoom);
         if (json != null) launchZoom = bool(json, "launch_zoom", launchZoom);
+        // Photos added from the TV's storage belong to no time of day: they join every group (WallpaperMood.ANY).
+        if (!wallpaperMoods.isEmpty()) wallpaperMoods = WallpaperMood.withAnyTime(wallpaperMoods, MediaImports.photoNames(ctx));
         Config config = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,

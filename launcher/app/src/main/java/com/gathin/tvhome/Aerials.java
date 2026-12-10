@@ -27,6 +27,11 @@ final class Aerials {
         return dir == null ? null : new File(dir, DIR);
     }
 
+    /** A file name the screen saver plays (MediaImports offers only these). */
+    static boolean playable(String name) {
+        return name != null && !name.startsWith(".") && VIDEO.matcher(name).matches();
+    }
+
     static List<File> clips(Context ctx) {
         File folder = folder(ctx);
         File[] files = folder == null ? null : folder.listFiles();
@@ -34,7 +39,7 @@ final class Aerials {
         if (files != null) {
             for (File f : files) {
                 String name = f.getName();
-                if (f.isFile() && f.length() > 0 && !name.startsWith(".") && VIDEO.matcher(name).matches()) clips.add(f);
+                if (f.isFile() && f.length() > 0 && playable(name)) clips.add(f);
             }
         }
         Collections.sort(clips);

@@ -18,6 +18,9 @@ Unofficial; the notes below are in Chinese.
 - **设置页**：外观、应用、画面与声音、网络、输入源、遥控器与设备、屏保与电源、系统。背光、色温这类设置直接改电视本身。
 - **控制中心**：长按主页键，在右上角打开：输入源、声音、画面模式、网络、屏保、睡眠和睡眠定时。要用到桌面的遥控键助手（无障碍服务）；有它时，看 HDMI 也能打开，画面和声音不会断。
 - **航拍屏保**：主页闲置一段时间后，播放你放进电视的视频。
+- **从电视里添加照片和视频**：设置 › 外观 › 壁纸，最后一张「从电视存储添加」；设置 › 屏保与电源 › 屏保视频。列出电视存储和
+  U 盘里的照片、视频，按确认键加入，再按一次移出。桌面会复制一份到主题文件夹（照片缩到 1080p，按拍摄方向转正；视频原样复制），
+  拔掉 U 盘也能用，原文件不动。加进来的照片不分时段，「跟随时间」的每个时段都会轮到。
 - **字体和音效**：文字用电视自带的 MiSans；移动和打开有自己的提示音，跟着电视的按键音开关。
 - **方向键不重复**：小米系统在一些视频应用里会短暂冻结后台进程，方向键会连按好几下。列在 `pause_key_filter_apps` 里的应用在前台时，助手暂停拦截按键。
 
@@ -62,12 +65,19 @@ Unofficial; the notes below are in Chinese.
 
 推完重装一次 APK（同上），桌面重启时会读进新主题。别用 `am force-stop` 关桌面，那样会把遥控键助手也关掉。
 
+照片和视频也可以不走主题：拷进电视存储或插上 U 盘，在设置里添加（见上）。用 `adb push` 放进电视存储的文件，要让系统扫描一次
+才会出现在列表里：
+
+    adb shell content call --uri content://media/ --method scan_volume --arg external_primary
+
 新加的键（`home_inset`、`weather_position`、`photo_home`、`liquid_glass`、`settings_hub`、`ui_font`、`ui_sounds`、
 `pause_key_filter_apps` 等）的说明写在 [`config.xml`](launcher/app/src/main/res/values/config.xml) 的注释里。
 
 ## 联网和隐私
 
 桌面只为天气联网：把所在城市的经纬度发给 [Open-Meteo](https://open-meteo.com/)，取天气和 PM2.5。不收集、不上传别的数据。
+
+读取照片和视频的权限只给设置里的「从电视存储添加」和「屏保视频」用，第一次打开这两页时系统会问；不用这个功能，可以不给。
 
 ## 许可和来源
 

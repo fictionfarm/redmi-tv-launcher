@@ -23,14 +23,17 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.text.format.DateUtils;
 import android.text.format.Formatter;
 import android.view.Display;
 import android.view.Gravity;
@@ -61,8 +64,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -98,6 +105,11 @@ public final class SettingsCenterActivity extends Activity {
             R.string.center_input_name_pc, R.string.center_input_name_soundbar};
     /** Wallpaper card keys besides file names: the theme's own behaviour, and no picture. */
     private static final String AUTO = "\u0000auto", NONE = "none";
+    /** The Wallpaper page's last card, and the pages it and Screen Saver > Videos open (MediaImports). */
+    private static final String ADD = "\u0000add";
+    static final String PAGE_IMPORT_PHOTOS = "import:photos", PAGE_IMPORT_VIDEOS = "import:videos";
+    private static final int MEDIA_REQUEST = 2;
+    private static final int IMPORT_COLUMNS = 3;
 
     private static final int ROW_BG = 0x1FFFFFFF, ROW_BG_FOCUSED = 0xFFFFFFFF;
     private static final int TEXT = 0xFFFFFFFF, TEXT_FOCUSED = 0xFF16161A;
@@ -131,6 +143,65 @@ public final class SettingsCenterActivity extends Activity {
     private Map<String, String> captions = new HashMap<>();
     /** Whether the top level offers Inputs; asked once, as the board's ports do not change while this is open. */
     private Boolean hasInputs;
+
+    /** wallpapers/ names that are copies of photos from the TV's storage, with their originals' names. */
+    private Map<String, String> imported = new HashMap<>();
+    private Map<String, String> videoCaptions = new HashMap<>();
+    private boolean mediaAsked, mediaDenied;
+    private final Map<String, MediaCard> mediaCards = new HashMap<>();
+    private final Map<String, Bitmap> mediaThumbs = new HashMap<>();
+    /** Moves on every page change; read on the decoder thread, so a page left behind stops loading thumbnails. */
+    private volatile int mediaToken;
+    private volatile String previewKey;
+    private final ExecutorService previewer = Executors.newSingleThreadExecutor();
+    /** The photo pages' thumbnails, apart from the decoder. */
+    private final ExecutorService thumbnailer = Executors.newSingleThreadExecutor();
+    /**
+     * Video frames, one at a time for the whole launcher: the TV decodes them in software, slowly and with a lot of
+     * memory. The focused video's goes to the front of the line.
+     */
+    private static final ThreadPoolExecutor FRAMES =
+            new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingDeque<>());
+    /** This page's frames still in line, by key: to move one forward, or to take them out when the page goes. */
+    private final Map<String, Runnable> waitingFrames = new ConcurrentHashMap<>();
+    /** A copy whose original is gone is the only one left: it takes a second OK, within a few seconds, to remove. */
+    private String armedKey;
+    private long armedAt;
+
+    /** One card on an import page, kept to update its check and its line while a copy runs. */
+    private static final class MediaCard {
+        MediaImports.Item item;
+        ImageView image, badge, placeholder;
+        TextView sub;
+        String title, line;
+    }
+
+    private final MediaImports.Listener mediaListener = new MediaImports.Listener() {
+        @Override
+        public void progress(String key, int percent) {
+            MediaCard mc = mediaCards.get(key);
+            if (mc != null) mc.sub.setText(busyText(percent));
+        }
+
+        @Override
+        public void done(String key, int result, File copy) {
+            if (isDestroyed()) return;
+            boolean video = MediaImports.video(key);
+            MediaCard mc = mediaCards.get(key);
+            if (mc != null) {
+                if (copy != null) mc.item.copy = copy;
+                mc.sub.setText(mc.line);
+                mc.badge.setVisibility(mc.item.copy != null ? View.VISIBLE : View.GONE);
+                if (key.equals(focusedKey)) describe(mc.title, mediaDesc(mc.item));
+            }
+            if (result != MediaImports.OK) {
+                toast(result == MediaImports.NO_SPACE ? R.string.import_no_space : R.string.import_failed);
+                return;
+            }
+            toast(video ? R.string.import_added_video : R.string.import_added_photo);
+            mediaChanged(video);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -171,13 +242,8 @@ public final class SettingsCenterActivity extends Activity {
             }
         });
 
-        File dir = Config.dir(this);
-        File folder = dir == null ? null : new File(dir, "wallpapers");
-        images = new ArrayList<>(WallpaperRotation.images(folder));
-        File single = dir == null ? null : new File(dir, Config.WALLPAPER_NAME);
-        if (single != null && single.isFile()) images.add(0, single);
-        Map<String, String> read = WallpaperCaptions.read(folder);
-        if (read != null) captions = read;
+        loadImages();
+        MediaImports.listener = mediaListener;
 
         setBackdrop(displayedWallpaper());
         String start = getIntent().getStringExtra(EXTRA_PAGE);
@@ -188,12 +254,37 @@ public final class SettingsCenterActivity extends Activity {
     protected void onRestart() {
         super.onRestart();
         // Back from the TV's own Network or About page, or the clock preview: values there may have changed.
-        if (ROOT.equals(page) || "about".equals(page)) show(page, focusedKey, 0);
+        // An import page looks again: a USB drive may be in now, or the launcher's App info allowed the media.
+        if (ROOT.equals(page) || "about".equals(page) || page.startsWith("import:")) show(page, focusedKey, 0);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        MediaImports.listener = mediaListener;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != MEDIA_REQUEST) return;
+        mediaDenied = !MediaImports.allowed(this);
+        if (page.startsWith("import:")) show(page, focusedKey, 0);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        dropFrames();   // a hidden page takes no more frames: the screensaver may need the decoder; back, it asks again
     }
 
     @Override
     protected void onDestroy() {
+        dropFrames();
         decoder.shutdownNow();
+        previewer.shutdownNow();
+        thumbnailer.shutdownNow();
+        if (MediaImports.listener == mediaListener) MediaImports.listener = null;
         super.onDestroy();
     }
 
@@ -241,10 +332,18 @@ public final class SettingsCenterActivity extends Activity {
     }
 
     private void build(String p, String focusKey) {
-        boolean look = PAGE_APPEARANCE.equals(p) || "wallpaper".equals(p)
+        boolean importing = p.startsWith("import:");
+        boolean look = PAGE_APPEARANCE.equals(p) || "wallpaper".equals(p) || importing
                 || (p.startsWith("choice:") && !"choice:idle".equals(p) && !"choice:kind".equals(p));
         previewCard.setVisibility(look ? View.VISIBLE : View.GONE);
         glyphCard.setVisibility(look ? View.GONE : View.VISIBLE);
+        previewDock.setVisibility(PAGE_IMPORT_VIDEOS.equals(p) ? View.GONE : View.VISIBLE);   // no Home on a video
+        mediaCards.clear();
+        mediaToken++;
+        previewKey = null;
+        dropFrames();
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (!importing) mediaThumbs.clear();
         if (PAGE_APPEARANCE.equals(p)) buildAppearance(focusKey);
         else if ("wallpaper".equals(p)) buildWallpapers(focusKey);
         else if (p.startsWith("choice:")) buildChoice(p.substring("choice:".length()));
@@ -256,6 +355,7 @@ public final class SettingsCenterActivity extends Activity {
         else if ("screensaver".equals(p)) buildScreensaver(focusKey);
         else if ("system".equals(p)) buildSystem(focusKey);
         else if ("about".equals(p)) buildAbout(focusKey);
+        else if (importing) buildImport(PAGE_IMPORT_VIDEOS.equals(p), focusKey);
         else buildRoot(focusKey);
     }
 
@@ -304,12 +404,14 @@ public final class SettingsCenterActivity extends Activity {
 
     private void buildAppearance(String focusKey) {
         pageTitle.setText(R.string.appearance_title);
+        section(R.string.appearance_section_wallpaper, true);
         if (!images.isEmpty()) {
-            section(R.string.appearance_section_wallpaper, true);
             row("wallpaper", s(R.string.appearance_wallpaper), wallpaperLabel(choice()), true,
                     s(R.string.appearance_desc_wallpaper), () -> go("wallpaper", "wallpaper"), null);
         }
-        section(R.string.appearance_section_home, images.isEmpty());
+        row("add_photos", s(R.string.import_add_photos), "", true, s(R.string.import_desc_photos),
+                () -> go(PAGE_IMPORT_PHOTOS, "add_photos"), null);
+        section(R.string.appearance_section_home, false);
         row("columns", s(R.string.appearance_columns), String.valueOf(config.columns), true,
                 s(R.string.appearance_desc_columns), () -> go("choice:columns", "columns"), null);
         row("rows", s(R.string.appearance_rows), String.valueOf(config.rowsBelowDock), true,
@@ -331,7 +433,7 @@ public final class SettingsCenterActivity extends Activity {
 
         setPreview(displayedWallpaper());
         mock(config.columns, config.dockOpacity);
-        focus(focusKey, images.isEmpty() ? "columns" : "wallpaper");
+        focus(focusKey, images.isEmpty() ? "add_photos" : "wallpaper");
     }
 
     private void buildChoice(String key) {
@@ -402,6 +504,7 @@ public final class SettingsCenterActivity extends Activity {
         keys.add(AUTO);
         for (File f : images) keys.add(f.getName());
         keys.add(NONE);
+        keys.add(ADD);
         LinearLayout line = null;
         View focus = null;
         for (int i = 0; i < keys.size(); i++) {
@@ -615,6 +718,8 @@ public final class SettingsCenterActivity extends Activity {
         glyph(R.drawable.ic_screensaver);
         row("kind", s(R.string.center_saver_kind), kindLabel(Aerials.kind(this)), true, kindDesc(),
                 () -> go("choice:kind", "kind"), null);
+        row("videos", s(R.string.import_videos_title), videoCount(), true, s(R.string.import_desc_videos),
+                () -> go(PAGE_IMPORT_VIDEOS, "videos"), null);
         row("idle", s(R.string.center_idle_start), idleLabel(config.homeIdleClockMinutes), true,
                 s(R.string.center_desc_idle), () -> go("choice:idle", "idle"), null);
         row("preview", s(R.string.center_idle_preview), "", false, s(R.string.center_desc_idle_preview),
@@ -1058,6 +1163,7 @@ public final class SettingsCenterActivity extends Activity {
 
     /** A 16:9 thumbnail with its name and time of day under it; the chosen one carries a checkmark. */
     private View wallpaperCard(String key, boolean selected) {
+        if (ADD.equals(key)) return addCard();
         File file = AUTO.equals(key) ? autoWallpaper() : NONE.equals(key) ? null : find(key);
         String title = wallpaperLabel(AUTO.equals(key) ? null : key);
         String sub = AUTO.equals(key) || NONE.equals(key) ? "" : mood(key);
@@ -1199,6 +1305,8 @@ public final class SettingsCenterActivity extends Activity {
         if (NONE.equals(key)) return s(R.string.appearance_wallpaper_none);
         String caption = captions.get(key);
         if (caption != null && !caption.trim().isEmpty()) return caption.trim();
+        String original = imported.get(key);   // a copy renamed from its original, such as a Chinese name
+        if (original != null && !original.equals(key)) return MediaImports.stem(original);
         String name = key.replaceFirst("\\.[A-Za-z]+$", "").replaceFirst("^[0-9]+[-_]", "").replace('-', ' ').replace('_', ' ');
         return name.isEmpty() ? key : Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
@@ -1212,6 +1320,8 @@ public final class SettingsCenterActivity extends Activity {
         if (s != null && s.contains(name)) return s(R.string.appearance_mood_evening);
         s = moods.get(WallpaperMood.NIGHT);
         if (s != null && s.contains(name)) return s(R.string.appearance_mood_night);
+        s = moods.get(WallpaperMood.ANY);
+        if (s != null && s.contains(name)) return s(R.string.appearance_mood_any);
         return "";
     }
 
@@ -1300,6 +1410,470 @@ public final class SettingsCenterActivity extends Activity {
         } catch (RuntimeException | OutOfMemoryError e) {
             return null;
         }
+    }
+
+    // ---- photos and videos from the TV's storage ----
+
+    private void loadImages() {
+        File dir = Config.dir(this);
+        File folder = dir == null ? null : new File(dir, "wallpapers");
+        images = new ArrayList<>(WallpaperRotation.images(folder));
+        File single = dir == null ? null : new File(dir, Config.WALLPAPER_NAME);
+        if (single != null && single.isFile()) images.add(0, single);
+        Map<String, String> read = WallpaperCaptions.read(folder);
+        captions = read != null ? read : new HashMap<>();
+        imported = MediaImports.originals(this, false);
+    }
+
+    /** The Wallpaper page's last card: a plus that opens the photos on the TV's storage. */
+    private View addCard() {
+        String title = s(R.string.import_add_photos);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setFocusable(true);
+        c.setClickable(true);
+        c.setClipChildren(false);
+        c.setClipToPadding(false);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(solid(0xFF3E444D, 14));   // opaque: the lift's shadow would show through a see-through one
+        rounded(frame, 14);
+        TextView plus = text("+", 54, 0xD9FFFFFF, false);
+        plus.setGravity(Gravity.CENTER);
+        frame.addView(plus, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        c.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+        sixteenByNine(frame);
+        TextView t = text(title, 19, 0xCCFFFFFF, false);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = dp(12);
+        c.addView(t, tp);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(14));
+        ring.setStroke(dp(4), 0xFFFFFFFF);
+        c.setOnFocusChangeListener((view, focused) -> {
+            frame.setForeground(focused ? ring : null);
+            t.setTextColor(focused ? 0xFFFFFFFF : 0xCCFFFFFF);
+            lift(frame, focused, 1.06f);
+            if (focused) {
+                focusedKey = ADD;
+                describe(title, s(R.string.import_desc_photos));
+                setPreview(displayedWallpaper());
+            }
+        });
+        c.setOnClickListener(x -> go(PAGE_IMPORT_PHOTOS, ADD));
+        views.put(ADD, c);
+        return c;
+    }
+
+    /** Photos for Home, or videos for the screen saver, from the TV and USB drives: OK adds one, OK again takes it out. */
+    private void buildImport(boolean video, String focusKey) {
+        String title = s(video ? R.string.import_videos_title : R.string.import_photos_title);
+        pageTitle.setText(title);
+        describe(title, s(video ? R.string.import_desc_videos : R.string.import_desc_photos));
+        if (video) {
+            setPreview(null);
+        } else {
+            setPreview(displayedWallpaper());
+            mock(config.columns, config.dockOpacity);
+        }
+        if (!MediaImports.allowed(this)) {
+            row("allow", s(R.string.import_allow), "", true, s(R.string.import_desc_allow), this::askMedia, null);
+            focus(focusKey, "allow");
+            if (!mediaAsked) askMedia();
+            return;
+        }
+        TextView loading = text(s(R.string.import_looking), 20, VALUE, false);
+        loading.setPaddingRelative(dp(8), dp(24), 0, 0);
+        list.addView(loading);
+        int token = pageToken;
+        Context app = getApplicationContext();
+        try {
+            decoder.execute(() -> {
+                List<MediaImports.Item> items = MediaImports.list(app, video);
+                Map<String, String> clipNames = video ? WallpaperCaptions.read(Aerials.folder(app)) : null;
+                main.post(() -> {
+                    if (isDestroyed() || token != pageToken) return;
+                    list.removeView(loading);
+                    if (video) videoCaptions = clipNames != null ? clipNames : new HashMap<>();
+                    showMedia(items, video, focusKey);
+                });
+            });
+        } catch (RuntimeException ignored) {
+            // the page is closing
+        }
+    }
+
+    private void showMedia(List<MediaImports.Item> items, boolean video, String focusKey) {
+        if (items.isEmpty()) {
+            row("none", s(video ? R.string.import_none_videos : R.string.import_none_photos), "", false,
+                    s(R.string.import_desc_none), null, null);
+            focus(null, null);
+            return;
+        }
+        LinearLayout line = null;
+        View focus = null;
+        int originals = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (i % IMPORT_COLUMNS == 0) {
+                line = new LinearLayout(this);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                line.setClipChildren(false);
+                line.setClipToPadding(false);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(i == 0 ? 8 : 22);
+                list.addView(line, lp);
+            }
+            MediaImports.Item it = items.get(i);
+            if (it.uri != null) originals++;
+            View card = mediaCard(it);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % IMPORT_COLUMNS != 0) lp.setMarginStart(dp(20));
+            line.addView(card, lp);
+            if (it.key.equals(focusKey)) focus = card;
+        }
+        for (int k = items.size() % IMPORT_COLUMNS; k != 0 && k < IMPORT_COLUMNS; k++) {   // the last ones keep their width
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1f);
+            lp.setMarginStart(dp(20));
+            line.addView(new View(this), lp);
+        }
+        if (originals >= MediaImports.LIMIT) {
+            TextView more = text(getString(R.string.import_more, MediaImports.LIMIT), 15, 0x80FFFFFF, false);
+            more.setPaddingRelative(dp(8), dp(26), 0, dp(8));
+            list.addView(more);
+        }
+        if (focus == null) scroll.scrollTo(0, 0);
+        (focus != null ? focus : views.get(items.get(0).key)).requestFocus();
+        loadMediaThumbs(items);
+    }
+
+    /** A thumbnail with its name and where it is: a check while it is added, the copy's progress while it is made. */
+    private View mediaCard(MediaImports.Item it) {
+        String title = mediaTitle(it);
+        String line = mediaLine(it);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setFocusable(true);
+        c.setClickable(true);
+        c.setClipChildren(false);
+        c.setClipToPadding(false);
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(solid(0xFF23262E, 12));
+        rounded(frame, 12);
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        Bitmap cached = mediaThumbs.get(it.key);
+        if (cached != null) img.setImageBitmap(cached);
+        ImageView placeholder = new ImageView(this);   // until the frame comes, a video shows it is one
+        placeholder.setImageResource(R.drawable.glyph_player);
+        placeholder.setImageTintList(ColorStateList.valueOf(0x59FFFFFF));
+        frame.addView(placeholder, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        placeholder.setVisibility(it.video && cached == null ? View.VISIBLE : View.GONE);
+        if (it.video && it.durationMs > 0) {
+            TextView time = text(DateUtils.formatElapsedTime(it.durationMs / 1000), 12, 0xFFFFFFFF, true);
+            time.setBackground(solid(0x99000000, 8));
+            time.setPadding(dp(7), dp(3), dp(7), dp(3));
+            FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+            tl.setMargins(0, 0, dp(8), dp(8));
+            frame.addView(time, tl);
+        }
+        ImageView badge = new ImageView(this);
+        badge.setImageResource(R.drawable.ic_appearance_check);
+        badge.setImageTintList(ColorStateList.valueOf(0xFF16161A));
+        badge.setBackground(circle(0xFFFFFFFF));
+        badge.setPadding(dp(4), dp(4), dp(4), dp(4));
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP | Gravity.END);
+        bp.setMargins(0, dp(8), dp(8), 0);
+        frame.addView(badge, bp);
+        badge.setVisibility(it.copy != null ? View.VISIBLE : View.GONE);
+        c.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(90)));
+        sixteenByNine(frame);
+
+        TextView t = text(title, 16, 0xCCFFFFFF, false);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = dp(10);
+        c.addView(t, tp);
+        Integer running = MediaImports.progress(it.key);
+        TextView st = text(running != null ? busyText(running) : line, 13, 0x80FFFFFF, false);
+        st.setSingleLine(true);
+        st.setEllipsize(TextUtils.TruncateAt.END);
+        st.setPadding(0, dp(3), 0, 0);
+        c.addView(st);
+
+        MediaCard mc = new MediaCard();
+        mc.item = it;
+        mc.image = img;
+        mc.placeholder = placeholder;
+        mc.badge = badge;
+        mc.sub = st;
+        mc.title = title;
+        mc.line = line;
+        mediaCards.put(it.key, mc);
+
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(12));
+        ring.setStroke(dp(3), 0xFFFFFFFF);
+        c.setOnFocusChangeListener((view, focused) -> {
+            frame.setForeground(focused ? ring : null);
+            t.setTextColor(focused ? 0xFFFFFFFF : 0xCCFFFFFF);
+            lift(frame, focused, 1.06f);
+            if (focused) {
+                focusedKey = it.key;
+                describe(title, mediaDesc(it));
+                previewMedia(it);
+            }
+        });
+        c.setOnClickListener(x -> toggleMedia(mc));
+        views.put(it.key, c);
+        return c;
+    }
+
+    private void toggleMedia(MediaCard mc) {
+        MediaImports.Item it = mc.item;
+        if (MediaImports.busy(it.key)) return;
+        if (it.copy == null) {
+            if (it.uri == null) return;   // nothing left to copy from
+            mc.sub.setText(busyText(-1));
+            MediaImports.add(this, it);
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (it.uri == null && !(it.key.equals(armedKey) && now - armedAt < 4000)) {
+            armedKey = it.key;
+            armedAt = now;
+            toast(R.string.import_press_again);
+            return;
+        }
+        armedKey = null;
+        if (!MediaImports.remove(this, it)) {
+            toast(R.string.import_remove_failed);
+            return;
+        }
+        mc.badge.setVisibility(View.GONE);
+        describe(mc.title, mediaDesc(it));
+        toast(it.video ? R.string.import_removed_video : R.string.import_removed_photo);
+        mediaChanged(it.video);
+    }
+
+    /** After a copy came or went: Home and the Wallpaper page see the photos again, and the caller rebuilds. */
+    private void mediaChanged(boolean video) {
+        if (video) return;   // nothing in the settings changed; the hub counts the folder again when it is back
+        loadImages();
+        changed();
+        setBackdrop(displayedWallpaper());
+    }
+
+    /** Android's own question; once it was turned down for good, the launcher's App info, where it is allowed. */
+    private void askMedia() {
+        mediaAsked = true;
+        String[] wanted = MediaImports.permissions();
+        if (mediaDenied && !shouldShowRequestPermissionRationale(wanted[0])) {
+            open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+            return;
+        }
+        requestPermissions(wanted, MEDIA_REQUEST);
+    }
+
+    private void loadMediaThumbs(List<MediaImports.Item> items) {
+        int token = mediaToken;
+        Context app = getApplicationContext();
+        for (MediaImports.Item it : items) {
+            if (mediaThumbs.containsKey(it.key)) continue;
+            if (it.video) {
+                Runnable job = new FrameJob(it, token);
+                waitingFrames.put(it.key, job);
+                FRAMES.execute(job);
+                continue;
+            }
+            try {
+                thumbnailer.execute(() -> {
+                    if (token != mediaToken) return;
+                    Bitmap b = small(MediaImports.thumbnail(app, it, 320, 180));
+                    main.post(() -> {
+                        if (isDestroyed() || token != mediaToken || b == null) return;
+                        mediaThumbs.put(it.key, b);
+                        MediaCard mc = mediaCards.get(it.key);
+                        if (mc != null) {
+                            mc.image.setImageBitmap(b);
+                            mc.placeholder.setVisibility(View.GONE);
+                        }
+                        if (it.key.equals(previewKey) && preview.getDrawable() == null) preview.setImageBitmap(b);
+                    });
+                });
+            } catch (RuntimeException e) {
+                return;   // the page is closing
+            }
+        }
+    }
+
+    /**
+     * The focused one on the left card: its thumbnail at once, a sharper picture a moment later. A video whose frame
+     * is not taken yet goes to the front of the line, and its job puts the frame here.
+     */
+    private void previewMedia(MediaImports.Item it) {
+        previewKey = it.key;
+        previewFile = null;
+        setPreview(mediaThumbs.get(it.key), it.video);
+        if (it.video && waitingFrames.containsKey(it.key)) {
+            hurry(it.key);
+            return;
+        }
+        Context app = getApplicationContext();
+        try {
+            previewer.execute(() -> {
+                if (!it.key.equals(previewKey)) return;
+                Bitmap b = it.video ? MediaImports.keptFrame(app, it) : MediaImports.thumbnail(app, it, 960, 540);
+                main.post(() -> {
+                    if (!isDestroyed() && b != null && it.key.equals(previewKey)) setPreview(b, it.video);
+                });
+            });
+        } catch (RuntimeException ignored) {
+            // the page is closing
+        }
+    }
+
+    /** The left card's picture; a video with none yet shows its play mark. */
+    private void setPreview(Bitmap b, boolean video) {
+        if (b == null && video) {
+            Drawable mark = getDrawable(R.drawable.glyph_player).mutate();
+            mark.setTint(0x40FFFFFF);
+            preview.setScaleType(ImageView.ScaleType.CENTER);
+            preview.setImageDrawable(mark);
+            return;
+        }
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        preview.setImageBitmap(b);
+    }
+
+    /** One video's frame, taken on the shared line; it fills the card, and the left side when that video is focused. */
+    private final class FrameJob implements Runnable {
+        private final MediaImports.Item item;
+        private final int token;
+
+        FrameJob(MediaImports.Item item, int token) {
+            this.item = item;
+            this.token = token;
+        }
+
+        @Override
+        public void run() {
+            waitingFrames.remove(item.key, this);
+            if (token != mediaToken || isDestroyed()) return;
+            Bitmap frame = MediaImports.videoFrame(getApplicationContext(), item);
+            Bitmap card = null;
+            if (frame != null) {
+                Bitmap s = MediaImports.scaled(frame, 320);
+                card = s == frame ? frame.copy(Bitmap.Config.RGB_565, false) : small(s);
+            }
+            Bitmap thumb = card;
+            main.post(() -> {
+                if (isDestroyed() || token != mediaToken || thumb == null) return;
+                mediaThumbs.put(item.key, thumb);
+                MediaCard mc = mediaCards.get(item.key);
+                if (mc != null) {
+                    mc.image.setImageBitmap(thumb);
+                    mc.placeholder.setVisibility(View.GONE);
+                }
+                if (item.key.equals(previewKey)) setPreview(frame, true);
+            });
+        }
+    }
+
+    /** The focused video's frame next: out of its place in the line, to the front. */
+    private void hurry(String key) {
+        Runnable job = waitingFrames.get(key);
+        if (job != null && FRAMES.remove(job)) ((LinkedBlockingDeque<Runnable>) FRAMES.getQueue()).offerFirst(job);
+    }
+
+    /** Takes this page's frames out of the line; the one being taken finishes. */
+    private void dropFrames() {
+        for (Runnable job : waitingFrames.values()) FRAMES.remove(job);
+        waitingFrames.clear();
+    }
+
+    /** A thumbnail kept in RGB_565, half the memory: a USB drive's page can hold a hundred of them. */
+    private static Bitmap small(Bitmap b) {
+        if (b == null || b.getConfig() != Bitmap.Config.ARGB_8888) return b;
+        Bitmap c = b.copy(Bitmap.Config.RGB_565, false);
+        if (c == null) return b;
+        b.recycle();
+        return c;
+    }
+
+    private String mediaTitle(MediaImports.Item it) {
+        Map<String, String> names = it.video ? videoCaptions : captions;
+        String caption = it.copy != null ? names.get(it.copy.getName()) : null;
+        if (caption == null) caption = names.get(it.name);
+        if (caption != null) {
+            int bar = caption.indexOf('|');
+            String place = (bar >= 0 ? caption.substring(0, bar) : caption).trim();
+            if (!place.isEmpty()) return place;
+        }
+        return MediaImports.stem(it.name);
+    }
+
+    /** Under the thumbnail, short: a video's quality and size, a photo's folder; a USB drive says so first. */
+    private String mediaLine(MediaImports.Item it) {
+        if (it.uri == null) return s(R.string.import_source_gone);
+        String what;
+        if (it.video) {
+            String quality = MediaImports.resolution(it.width, it.height);
+            what = (quality.isEmpty() ? "" : quality + " · ") + Formatter.formatShortFileSize(this, it.size);
+        } else {
+            String folder = it.folder == null ? "" : it.folder.substring(it.folder.lastIndexOf('/') + 1);
+            what = folder.isEmpty() ? s(it.removable ? R.string.import_usb : R.string.import_tv) : folder;
+            if (!it.removable || folder.isEmpty()) return what;
+        }
+        return it.removable ? s(R.string.import_usb) + " · " + what : what;
+    }
+
+    /** The left side: what OK does first, then where the original is. */
+    private String mediaDesc(MediaImports.Item it) {
+        int state = it.uri == null ? R.string.import_state_gone
+                : it.copy != null ? (it.video ? R.string.import_state_video_in : R.string.import_state_photo_in)
+                : (it.video ? R.string.import_state_video_out : R.string.import_state_photo_out);
+        StringBuilder b = new StringBuilder(s(state));
+        if (it.uri != null) {
+            b.append("\n\n").append(s(it.removable ? R.string.import_usb : R.string.import_tv));
+            if (it.folder != null && !it.folder.isEmpty()) b.append(" · ").append(it.folder);
+            b.append('\n').append(it.name);
+            if (it.width > 0 && it.height > 0) b.append(" · ").append(it.width).append('×').append(it.height);
+        }
+        return b.toString();
+    }
+
+    private String busyText(int percent) {
+        return percent < 0 ? s(R.string.import_adding) : getString(R.string.import_copying, percent);
+    }
+
+    private String videoCount() {
+        int n = Aerials.clips(this).size();
+        return n > 0 ? getResources().getQuantityString(R.plurals.center_saver_aerial_count, n, n)
+                : s(R.string.import_videos_none);
+    }
+
+    /** Keeps a card's picture 16:9 at whatever width its column gets. */
+    private void sixteenByNine(View frame) {
+        frame.post(() -> {
+            ViewGroup.LayoutParams lp = frame.getLayoutParams();
+            int h = Math.round(frame.getWidth() * 9f / 16f);
+            if (h > 0 && lp.height != h) {
+                lp.height = h;
+                frame.setLayoutParams(lp);
+            }
+        });
+    }
+
+    private void toast(int res) {
+        Toast.makeText(this, res, Toast.LENGTH_SHORT).show();
     }
 
     // ---- small helpers ----
