@@ -1,0 +1,108 @@
+{
+  "dock_apps": [
+    "org.smarttube.stable",
+    "com.ktcp.video",
+    "com.gitvdemo.video",
+    "com.xiaodianshi.tv.yst",
+    "com.cibn.tv",
+    "com.hunantv.license"
+  ],
+  "fill_dock": false,
+  "dock_row": true,
+  "single_row": false,
+  "dock_band_all": true,
+  "dock_glass": false,
+  "dock_even_padding": true,
+  "dock_title": true,
+  "columns": 6,
+  "icon_only_buttons": true,
+  "icon_only_inputs": true,
+  "fade_rows": false,
+  "app_glow": false,
+  "ambient_glow": false,
+  "background_color": "#05070C",
+  "sky_intensity": 0,
+  "app_library": false,
+  "live_tv_package": "com.xiaomi.mitv.tvplayer",
+  "hidden_apps": [
+    "com.xiaomi.mitv.tvplayer"
+  ],
+  "input_action": "com.xiaomi.mitv.tvplayer.EXTSRC_PLAY",
+  "input_sources": [
+    "HW5=23",
+    "HW6=24",
+    "HW1=2"
+  ],
+  "top_bar_apps": [
+    "local.tventry.store",
+    "local.tventry.files"
+  ],
+  "library_button": false,
+  "wallpaper": true,
+  "wallpaper_rotation_minutes": 15,
+  "wallpaper_order": "sequential",
+  "wallpaper_captions": false,
+  "wallpaper_true_color": true,
+  "dock_opacity": 30,
+  "show_library_pill": false,
+  "rows_below_dock": 0,
+  "appearance_button": true,
+  "settings_center": true,
+  "app_keys": [
+    "KEYCODE_HOME:home",
+    "hold:KEYCODE_HOME:control_center"
+  ],
+  "restore_key_services": true,
+  "home_idle_clock_minutes": 5,
+  "focus_style": "tvos",
+  "launch_zoom": true,
+  "show_header": false,
+  "grid_blur": true,
+  "cinematic_home": true,
+  "cinematic_dots": false,
+  "cinematic_art": 0,
+  "cinematic_scrim": 100,
+  "peek_rows": false,
+  "tile_names": true,
+  "status_pill": true,
+  "ui_font": "MiSans",
+  "ui_sounds": true,
+  "pause_key_filter_apps": [
+    "com.hunantv.license",
+    "com.gitvdemo.video",
+    "com.cibn.tv",
+    "com.xiaodianshi.tv.yst",
+    "com.ixigua.android.tv.wasu",
+    "com.tencent.qqmusictv",
+    "com.kwai.tv.yst"
+  ],
+  "dock_band": false,
+  "photo_home": true,
+  "liquid_glass": true,
+  "real_time_motion": true,
+  "app_banners": [
+    "org.smarttube.stable=banner_youtube",
+    "local.tventry.store=banner_store",
+    "com.xiaomi.mitv.smartshare=banner_cast",
+    "local.tventry.files=banner_player",
+    "com.xiaomi.mitv.tvmanager=banner_cleaner",
+    "com.xiaomi.mitv.settings=banner_settings",
+    "com.android.tv.settings=banner_tvsettings",
+    "com.xiaomi.voicecontrol=banner_voice"
+  ],
+  "app_labels": [
+    "org.smarttube.stable=YouTube"
+  ],
+  "home_all_apps": true,
+  "dock_names": false,
+  "home_status": true,
+  "home_status_fields": [
+    "wifi",
+    "signal",
+    "hdmi"
+  ],
+  "weather": true,
+  "weather_position": "top_right",
+  "home_inset": "48,16,48,22",
+  "settings_hub": true
+}
