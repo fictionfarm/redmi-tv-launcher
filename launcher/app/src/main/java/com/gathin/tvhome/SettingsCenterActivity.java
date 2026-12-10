@@ -32,6 +32,7 @@ import android.os.Looper;
 import android.os.StatFs;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.StaticLayout;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.text.format.Formatter;
@@ -224,6 +225,7 @@ public final class SettingsCenterActivity extends Activity {
         descTitle = findViewById(R.id.descTitle);
         descBody = findViewById(R.id.descBody);
         scroll = findViewById(R.id.scroll);
+        leftPane.getViewTreeObserver().addOnGlobalLayoutListener(this::fitDescription);
 
         // photo_home: the picture behind is blurred (setBackdrop), so a lighter shade keeps the text readable on it.
         findViewById(R.id.scrim).setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
@@ -1258,6 +1260,38 @@ public final class SettingsCenterActivity extends Activity {
         descBody.setText(body == null ? "" : body);
     }
 
+    /**
+     * The left pane stops 52dp above the screen's edge, and a line below that is cut off unseen: under a
+     * two-line title only two lines of description fit. So the description ends in "…" on the last line
+     * that fits, measured the way the TextView lays it out.
+     */
+    private void fitDescription() {
+        CharSequence text = descBody.getText();
+        int width = descBody.getWidth() - descBody.getTotalPaddingLeft() - descBody.getTotalPaddingRight();
+        int room = leftPane.getHeight() - leftPane.getPaddingBottom() - descBody.getTop()
+                - descBody.getTotalPaddingTop() - descBody.getTotalPaddingBottom();
+        if (width <= 0 || room <= 0 || text.length() == 0) return;
+        StaticLayout all = bodyLayout(text, width, Integer.MAX_VALUE);
+        int fit = Integer.MAX_VALUE;
+        if (all.getHeight() > room) {
+            fit = Math.max(1, all.getLineCount() - 1);
+            while (fit > 1 && bodyLayout(text, width, fit).getHeight() > room) fit--;
+        }
+        if (descBody.getMaxLines() != fit) descBody.setMaxLines(fit);   // it lays out again; the same room gives the same answer
+    }
+
+    private StaticLayout bodyLayout(CharSequence text, int width, int maxLines) {
+        StaticLayout.Builder b = StaticLayout.Builder.obtain(text, 0, text.length(), descBody.getPaint(), width)
+                .setLineSpacing(descBody.getLineSpacingExtra(), descBody.getLineSpacingMultiplier())
+                .setIncludePad(descBody.getIncludeFontPadding())
+                .setBreakStrategy(descBody.getBreakStrategy())
+                .setHyphenationFrequency(descBody.getHyphenationFrequency())
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setMaxLines(maxLines);
+        if (Build.VERSION.SDK_INT >= 28) b.setUseLineSpacingFromFallbacks(descBody.isFallbackLineSpacing());
+        return b.build();
+    }
+
     /** A sketch of the top row on the preview card: that many tiles, on a band as solid as the dock's. */
     private void mock(int columns, int opacity) {
         previewDock.removeAllViews();
@@ -1835,19 +1869,20 @@ public final class SettingsCenterActivity extends Activity {
         return it.removable ? s(R.string.import_usb) + " · " + what : what;
     }
 
-    /** The left side: what OK does first, then where the original is. */
+    /**
+     * The left side, two lines, so a title on two lines still leaves room: what OK does, then where the original is
+     * (its folder's last two levels).
+     */
     private String mediaDesc(MediaImports.Item it) {
         int state = it.uri == null ? R.string.import_state_gone
                 : it.copy != null ? (it.video ? R.string.import_state_video_in : R.string.import_state_photo_in)
                 : (it.video ? R.string.import_state_video_out : R.string.import_state_photo_out);
-        StringBuilder b = new StringBuilder(s(state));
-        if (it.uri != null) {
-            b.append("\n\n").append(s(it.removable ? R.string.import_usb : R.string.import_tv));
-            if (it.folder != null && !it.folder.isEmpty()) b.append(" · ").append(it.folder);
-            b.append('\n').append(it.name);
-            if (it.width > 0 && it.height > 0) b.append(" · ").append(it.width).append('×').append(it.height);
-        }
-        return b.toString();
+        if (it.uri == null) return s(state);
+        String where = s(it.removable ? R.string.import_usb : R.string.import_tv);
+        String folder = it.folder == null ? "" : it.folder;
+        String[] levels = folder.split("/");
+        if (levels.length > 2) folder = "…/" + levels[levels.length - 2] + "/" + levels[levels.length - 1];
+        return s(state) + "\n" + (folder.isEmpty() ? where : where + " · " + folder);
     }
 
     private String busyText(int percent) {
