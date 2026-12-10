@@ -6,7 +6,7 @@ on:
   pull_request:
     paths: ["addons/**"]
   push:
-    branches: [main]
+    branches: [tv-appearance]
     paths: ["addons/**"]
 
 permissions:

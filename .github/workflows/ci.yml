@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [tv-appearance]
   pull_request:
 
 permissions:
