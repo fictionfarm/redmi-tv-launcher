@@ -285,6 +285,12 @@
                 <action android:name="com.gathin.tvhome.GUARD" />
             </intent-filter>
         </receiver>
+        <!-- Switched on and off by ServiceRepair so that Android reads the accessibility services again; receives
+             nothing. -->
+        <receiver
+            android:name=".RescanNudge"
+            android:enabled="false"
+            android:exported="false" />
 
         <service
             android:name=".InputKeyService"

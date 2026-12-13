@@ -1,12 +1,14 @@
 package com.gathin.tvhome;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
+import android.view.accessibility.AccessibilityManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +21,13 @@ import java.util.Objects;
  * record when Android unbinds it (the user turned it off); a force stop kills the process before that, so the
  * record stays. Home starting again puts recorded helpers back on the list, when the installer granted
  * WRITE_SECURE_SETTINGS. With the flag off nothing is recorded and nothing is restored.
+ *
+ * A cold boot of a Redmi MiTV-ASTR0 (Android 14) has left Android's accessibility manager with no installed
+ * services at all (dumpsys accessibility: installedServiceCount=0). It then empties the enabled list, the firmware's
+ * own voice service included, and empties it again within seconds of every write, so the cycle below restored
+ * nothing. The manager reads the installed services again when any package changes, so when it does not know this
+ * app's helpers, restore first switches {@link RescanNudge} on and off, waits for the helpers to show up, and also
+ * puts back the other apps' services that were on the list when a helper last connected.
  */
 final class ServiceRepair {
     private static final String PREFS = "accessibility_helpers";
@@ -26,8 +35,29 @@ final class ServiceRepair {
     private ServiceRepair() {
     }
 
+    /** The other apps' entries on the enabled list when a helper last connected, for a list the system emptied. */
+    private static final String OTHERS_PREFS = "accessibility_others";
+    private static final String OTHERS_KEY = "list";
+
     static void connected(Context context, Class<?> service) {
         prefs(context).edit().putBoolean(service.getName(), true).apply();
+        try {
+            String list = Settings.Secure.getString(context.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            StringBuilder others = new StringBuilder();
+            if (list != null) {
+                for (String entry : list.split(":")) {
+                    ComponentName name = ComponentName.unflattenFromString(entry);
+                    if (name == null || name.getPackageName().equals(context.getPackageName())) continue;
+                    if (others.length() > 0) others.append(':');
+                    others.append(name.flattenToShortString());
+                }
+            }
+            context.getSharedPreferences(OTHERS_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(OTHERS_KEY, others.toString()).apply();
+        } catch (RuntimeException ignored) {
+            // The setting is the system's; without a snapshot only this app's helpers are put back.
+        }
     }
 
     static void disconnected(Context context, Class<?> service) {
@@ -37,12 +67,72 @@ final class ServiceRepair {
     static void restore(Context context) {
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 != PackageManager.PERMISSION_GRANTED) return;
+        Context app = context.getApplicationContext();
+        boolean known;
+        try {
+            known = prefs(app).getAll().isEmpty() || installed(app);
+        } catch (RuntimeException unreadable) {
+            known = true;
+        }
+        if (known) {
+            repair(app, false);
+            return;
+        }
+        // Off the main thread: the rescan takes a moment, and Home does not wait for it.
+        new Thread(() -> {
+            rescan(app);
+            repair(app, true);
+        }, "ServiceRescan").start();
+    }
+
+    /** True when Android's accessibility manager lists a service of this app as installed. */
+    private static boolean installed(Context context) {
+        AccessibilityManager manager = context.getSystemService(AccessibilityManager.class);
+        if (manager == null) return true;
+        List<AccessibilityServiceInfo> services = manager.getInstalledAccessibilityServiceList();
+        if (services == null) return true;
+        for (AccessibilityServiceInfo info : services) {
+            if (info.getResolveInfo() != null && info.getResolveInfo().serviceInfo != null
+                    && context.getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)) return true;
+        }
+        return false;
+    }
+
+    /** How long rescan waits for the accessibility manager to list this app's helpers. */
+    private static final long RESCAN_WAIT_MS = 6000;
+
+    /** A package change makes the accessibility manager read the installed services again. */
+    private static void rescan(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            ComponentName nudge = new ComponentName(context, RescanNudge.class);
+            pm.setComponentEnabledSetting(nudge, PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP);
+            Thread.sleep(500);
+            pm.setComponentEnabledSetting(nudge, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                    PackageManager.DONT_KILL_APP);
+            for (long waited = 0; waited < RESCAN_WAIT_MS && !installed(context); waited += 500) Thread.sleep(500);
+        } catch (RuntimeException | InterruptedException ignored) {
+            // The repair below still runs; without the rescan it restores nothing, as before.
+        }
+    }
+
+    /** rescanned: the accessibility manager had lost the installed services, and with them the whole list. */
+    private static void repair(Context context, boolean rescanned) {
         try {
             ContentResolver cr = context.getContentResolver();
             String list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             List<ComponentName> enabled = new ArrayList<>();
             if (list != null) {
                 for (String entry : list.split(":")) {
+                    ComponentName name = ComponentName.unflattenFromString(entry);
+                    if (name != null) enabled.add(name);
+                }
+            }
+            if (rescanned && enabled.isEmpty()) {
+                String others = context.getSharedPreferences(OTHERS_PREFS, Context.MODE_PRIVATE)
+                        .getString(OTHERS_KEY, "");
+                for (String entry : others.split(":")) {
                     ComponentName name = ComponentName.unflattenFromString(entry);
                     if (name != null) enabled.add(name);
                 }
